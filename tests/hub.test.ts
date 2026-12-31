@@ -220,8 +220,16 @@ test('کارمند و مدیر معمولی نمی‌توانند کار مدی�
       p.client.call('device.update', { deviceId: p.id, name: 'x', title: 'x', level: 'owner' })
     ).rejects.toThrow('مدیر اصلی')
     await expect(p.client.call('device.remove', { deviceId: 'doctor' })).rejects.toThrow()
-    expect(p.state!.pending).toEqual([])
   }
+  // مدیر معمولی می‌تواند کارمند وصل کند، ولی نه مدیر؛ کارمند هیچ‌کدام
+  const n = new Peer('new').connect()
+  await until(() => m.state!.pending.length === 1)
+  expect(s.state!.pending).toEqual([])
+  await expect(s.client.call('device.approve', { deviceId: 'new', level: 'staff' })).rejects.toThrow('فقط مدیر')
+  await expect(s.client.call('device.remove', { deviceId: 'new' })).rejects.toThrow()
+  await expect(m.client.call('device.approve', { deviceId: 'new', level: 'owner' })).rejects.toThrow('مدیر اصلی')
+  await m.client.call('device.approve', { deviceId: 'new', level: 'staff' })
+  await until(() => n.client.status.state === 'online')
   await expect(
     s.client.call('access.set', { deviceId: 's', access: { respond: 'reply', initiate: true } })
   ).rejects.toThrow('فقط مدیر')
@@ -240,6 +248,22 @@ test('سیستم جدید تا تأیید نشود چیزی نمی‌بیند و
   await expect(p.client.call('alert.send', { to: [], content: content() })).rejects.toThrow()
   await doctor.client.call('device.remove', { deviceId: 'new' })
   await until(() => p.client.status.state === 'denied')
+})
+
+test('سیستم ردشده بدون راه‌اندازی دوباره درخواست می‌دهد و بعد از تأیید همیشه خودکار وصل است', async () => {
+  const p = new Peer('new').connect()
+  await until(() => doctor.state!.pending.length === 1)
+  await doctor.client.call('device.remove', { deviceId: 'new' })
+  await until(() => p.client.status.state === 'denied')
+  p.client.restart()
+  await until(() => doctor.state!.pending.length === 1)
+  await doctor.client.call('device.approve', { deviceId: 'new', level: 'staff' })
+  await until(() => p.client.status.state === 'online')
+  p.client.stop()
+  await until(() => !doctor.state!.devices.find((d) => d.id === 'new')!.online)
+  p.connect()
+  await until(() => p.client.status.state === 'online')
+  expect(doctor.state!.pending).toEqual([])
 })
 
 test('توکن اشتباه، گواهی اشتباه، مرورگر و پیام خراب رد می‌شوند', async () => {

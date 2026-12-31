@@ -1,5 +1,5 @@
 // قرارداد بین پنجره‌ها و بخش اصلی برنامه.
-import type { ChatMessage, FoundHub, IncomingAlert, Method, Params, Snapshot } from './protocol'
+import type { ChatMessage, FoundHub, IncomingAlert, Method, Params, PendingView, Snapshot } from './protocol'
 
 export type ConnState =
   | { state: 'connecting' }
@@ -22,6 +22,8 @@ export interface AppState {
   conn: ConnState
   snapshot?: Snapshot
   addresses: string[]
+  /** نام کاربر ویندوز، برای پر شدن خودکار فرم */
+  userName: string
   autoStart: boolean
   /** خالی یعنی خاموش */
   hotkey: string
@@ -41,6 +43,8 @@ export interface Notice {
 export interface PopupState {
   incoming: IncomingAlert[]
   notices: Notice[]
+  /** سیستم‌هایی که می‌خواهند وصل شوند */
+  requests: PendingView[]
 }
 export type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string }
 
@@ -54,6 +58,9 @@ export interface NedaBridge {
   setupHub(p: { workspace: string; name: string; title: string }): Promise<Result>
   joinHub(p: { host: string; port: number; name: string; title: string }): Promise<Result>
   leave(): Promise<Result<boolean>>
+  /** بعد از رد یا حذف شدن، با همان نام دوباره درخواست می‌دهد */
+  askAgain(): void
+  hideRequest(id: string): void
   setAutoStart(on: boolean): Promise<void>
   popupHeight(px: number): void
   dismissNotice(id: string): void

@@ -686,7 +686,9 @@ export class Hub {
   }
 
   private approve(me: HubDevice, p: Params<'device.approve'>): void {
-    this.requireOwner(me)
+    // هر مدیر می‌تواند کارمند وصل کند؛ دادن سطح مدیریت فقط با مدیر اصلی است
+    if (p.level !== 'staff') this.requireOwner(me)
+    else if (!isBoss(me.level)) throw new UserError('فقط مدیر می‌تونه سیستم جدید رو قبول کنه.')
     const item = this.pending.get(p.deviceId)
     if (!item) throw new UserError('این سیستم دیگه منتظر تأیید نیست.')
     this.pending.delete(p.deviceId)
@@ -698,8 +700,8 @@ export class Hub {
   }
 
   private removeDevice(me: HubDevice, p: { deviceId: string }): void {
-    this.requireOwner(me)
     const waiting = this.pending.get(p.deviceId)
+    if (!waiting || !isBoss(me.level)) this.requireOwner(me)
     if (waiting) {
       this.pending.delete(p.deviceId)
       this.deny(waiting.ws, 'removed')
@@ -785,7 +787,7 @@ export class Hub {
       self: this.view(me, me),
       devices: this.data.devices.filter((d) => d.id !== me.id).map((d) => this.view(d, me)),
       pending:
-        me.level === 'owner'
+        isBoss(me.level)
           ? [...this.pending.values()].map(({ device, code }) => ({
               id: device.id,
               name: device.name,

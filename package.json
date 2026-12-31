@@ -1,7 +1,7 @@
 {
   "name": "neda",
   "productName": "Neda",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Neda - LAN alerts and messaging for clinics and offices",
   "author": "saud parkook",
   "private": true,

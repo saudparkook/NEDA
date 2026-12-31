@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage,
 import type { Socket } from 'node:dgram'
 import { randomBytes, randomUUID, X509Certificate } from 'node:crypto'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import { generate } from 'selfsigned'
 import { z } from 'zod'
@@ -30,7 +31,7 @@ const installerFile =
 app.setAppUserModelId('ir.neda.app')
 if (!app.requestSingleInstanceLock()) app.exit(0)
 
-const POPUP_WIDTH = 440
+const POPUP_WIDTH = 600
 const QUICK_WIDTH = 620
 const DEFAULT_HOTKEY = 'Control+Alt+M'
 const configFile = join(app.getPath('userData'), 'config.json')
@@ -43,6 +44,7 @@ let client: HubClient | undefined
 let snapshot: Snapshot | undefined
 let incoming: IncomingAlert[] = []
 let notices: Notice[] = []
+const hiddenRequests = new Set<string>()
 let mainWin: BrowserWindow | undefined
 let popupWin: BrowserWindow | undefined
 let quickWin: BrowserWindow | undefined
@@ -252,9 +254,15 @@ function placePopup(height: number): void {
   })
 }
 
+function popupState(): PopupState {
+  const requests = (snapshot?.pending ?? []).filter((p) => !hiddenRequests.has(p.id)).slice(0, 3)
+  return { incoming, notices, requests }
+}
+const popupEmpty = (): boolean => Object.values(popupState()).every((list) => !list.length)
+
 function refreshPopup(): void {
-  popupWin?.webContents.send('popup', { incoming, notices } satisfies PopupState)
-  if (!incoming.length && !notices.length) popupWin?.hide()
+  popupWin?.webContents.send('popup', popupState())
+  if (popupEmpty()) popupWin?.hide()
 }
 
 function appState(): AppState {
@@ -265,6 +273,7 @@ function appState(): AppState {
     conn: client?.status ?? { state: 'connecting' },
     snapshot,
     addresses: localAddresses(),
+    userName: userInfo().username.slice(0, 40),
     autoStart: app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin,
     hotkey: config?.hotkey ?? DEFAULT_HOTKEY,
     hotkeyError,
@@ -367,10 +376,8 @@ async function startNetwork(): Promise<void> {
   client = new HubClient(c.me, { ...c.address }, relocate)
   client.on('status', (s) => {
     if (s.state !== 'online') snapshot = undefined
-    if (s.state === 'denied') {
-      incoming = []
-      refreshPopup()
-    }
+    if (s.state === 'denied') incoming = []
+    if (s.state !== 'online') refreshPopup()
     refreshApp()
   })
   client.on('pinned', (fingerprint) => {
@@ -379,7 +386,12 @@ async function startNetwork(): Promise<void> {
   })
   client.on('state', (s) => {
     const news = diffNotices(snapshot, s)
+    const waiting = (x?: Snapshot): string => (x?.pending ?? []).map((p) => p.id).join()
+    const changed = waiting(snapshot) !== waiting(s)
     snapshot = s
+    // اگر همان سیستم بعداً دوباره درخواست داد، باز هم نشانش بده
+    for (const id of hiddenRequests) if (!s.pending.some((p) => p.id === id)) hiddenRequests.delete(id)
+    if (changed) refreshPopup()
     if (c.hubId !== s.workspace.hubId) {
       c.hubId = s.workspace.hubId
       persist()
@@ -490,7 +502,7 @@ const fail = (error: string): Result<never> => ({ ok: false, error })
 
 function registerIpc(): void {
   ipcMain.handle('app:get', () => appState())
-  ipcMain.handle('popup:get', (): PopupState => ({ incoming, notices }))
+  ipcMain.handle('popup:get', () => popupState())
   ipcMain.handle('hubs:find', () => findHubs())
   ipcMain.handle('call', async (_, method: Method, params: unknown): Promise<Result> => {
     if (!Object.hasOwn(methods, method)) return fail('درخواست نامعتبر')
@@ -578,7 +590,7 @@ function registerIpc(): void {
   })
   ipcMain.on('popup:height', (_, px: unknown) => {
     if (typeof px !== 'number' || !Number.isFinite(px) || !popupWin) return
-    if (!incoming.length && !notices.length) return
+    if (popupEmpty()) return
     placePopup(px)
     // showInactive: پنجره میاد جلو ولی کیبورد را از برنامه‌ی فعلی نمی‌گیرد.
     if (!popupWin.isVisible()) popupWin.showInactive()
@@ -586,6 +598,11 @@ function registerIpc(): void {
   })
   ipcMain.on('notice:dismiss', (_, id: unknown) => dropNotice(String(id)))
   ipcMain.on('update:install', () => void installUpdate())
+  ipcMain.on('ask-again', () => client?.restart())
+  ipcMain.on('request:hide', (_, id: unknown) => {
+    hiddenRequests.add(String(id))
+    refreshPopup()
+  })
   ipcMain.on('main:open', () => openMain())
   ipcMain.on('chat:open', (_, id: unknown) => {
     openMain()

@@ -2,16 +2,18 @@ import CloseIcon from '@mui/icons-material/Close'
 import { Box, Button, IconButton, Stack, TextField, Typography } from '@mui/material'
 import { useEffect, useRef, useState } from 'react'
 import type { Notice, PopupState } from '../../shared/bridge'
-import type { IncomingAlert } from '../../shared/protocol'
+import type { IncomingAlert, PendingView } from '../../shared/protocol'
 import { VoicePlayer } from './Voice'
 import { play } from './sound'
 import { colorInfo } from './theme'
 import { useCall } from './toast'
 
+/** از فاصله هم خوانا و راحت برای کلیک */
+const big = { fontSize: 19, minHeight: 56 }
 const toneColor = { ok: '#2E7D32', info: '#1565C0', warn: '#B45309' }
 
 export function Popup() {
-  const [state, setState] = useState<PopupState>({ incoming: [], notices: [] })
+  const [state, setState] = useState<PopupState>({ incoming: [], notices: [], requests: [] })
   const [typingIn, setTypingIn] = useState<string>()
   const root = useRef<HTMLDivElement>(null)
   const heard = useRef(new Set<string>())
@@ -52,6 +54,9 @@ export function Popup() {
           onTyping={(on) => setTypingIn(on ? current.id : undefined)}
         />
       )}
+      {state.requests.map((p) => (
+        <RequestCard key={p.id} p={p} />
+      ))}
       {state.notices.map((n) => (
         <NoticeRow key={n.id} n={n} />
       ))}
@@ -92,34 +97,34 @@ function AlertCard({ alert: a, more, onTyping }: { alert: IncomingAlert; more: n
 
   return (
     <Box role="alertdialog" aria-label={`پیام از ${a.fromName}`}>
-      <Stack direction="row" sx={{ bgcolor: c.main, color: '#fff', px: 2.5, py: 1.25, alignItems: 'center', gap: 1 }}>
-        <Typography sx={{ fontWeight: 700 }}>{a.fromName}</Typography>
-        <Typography variant="body2" sx={{ opacity: 0.9 }}>
+      <Stack direction="row" sx={{ bgcolor: c.main, color: '#fff', px: 3, py: 1.75, alignItems: 'center', gap: 1.25 }}>
+        <Typography sx={{ fontWeight: 700, fontSize: 21 }}>{a.fromName}</Typography>
+        <Typography sx={{ opacity: 0.95 }}>
           {a.fromTitle}
         </Typography>
         <Box sx={{ flex: 1 }} />
         {a.urgent && (
-          <Typography variant="body2" sx={{ bgcolor: '#fff', color: c.main, px: 1.25, borderRadius: 4, fontWeight: 700 }}>
+          <Typography sx={{ bgcolor: '#fff', color: c.main, px: 1.5, borderRadius: 4, fontWeight: 700 }}>
             فوری
           </Typography>
         )}
-        {more > 0 && <Typography variant="body2">{more.toLocaleString('fa')} پیام دیگه</Typography>}
+        {more > 0 && <Typography>{more.toLocaleString('fa')} پیام دیگه</Typography>}
       </Stack>
-      <Box sx={{ bgcolor: c.soft, px: 2.5, py: 2.5 }}>
+      <Box sx={{ bgcolor: c.soft, px: 3, py: 4 }}>
         <Typography
-          sx={{ fontSize: a.text.length > 90 ? 18 : 25, fontWeight: 700, lineHeight: 1.6, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 320, overflowY: 'auto' }}
+          sx={{ fontSize: a.text.length > 200 ? 20 : a.text.length > 80 ? 26 : 36, fontWeight: 700, lineHeight: 1.6, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 420, overflowY: 'auto' }}
         >
           {open ? a.text : 'پیام محرمانه'}
         </Typography>
       </Box>
       {!open && (
         <Box sx={{ p: 2 }}>
-          <Button fullWidth size="large" variant="contained" disabled={off} onClick={() => setOpen(true)} sx={{ bgcolor: c.main, '&:hover': { bgcolor: c.main, filter: 'brightness(.9)' } }}>
+          <Button fullWidth size="large" variant="contained" disabled={off} onClick={() => setOpen(true)} sx={{ ...big, bgcolor: c.main, '&:hover': { bgcolor: c.main, filter: 'brightness(.9)' } }}>
             نمایش پیام
           </Button>
         </Box>
       )}
-      <Stack sx={{ p: 2, gap: 1.5, ...(!open && { display: 'none' }) }}>
+      <Stack sx={{ p: 2.5, gap: 2, ...{ '& .MuiButton-root': big }, ...(!open && { display: 'none' }) }}>
         {open && a.voice && <VoicePlayer voice={a.voice} onTalking={(on) => (talking.current = on)} />}
         {a.actions.length > 0 && (
           <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
@@ -141,7 +146,6 @@ function AlertCard({ alert: a, more, onTyping }: { alert: IncomingAlert; more: n
           <Stack direction="row" sx={{ gap: 1 }}>
             <TextField
               fullWidth
-              size="small"
               label="جواب بنویس"
               value={text}
               onChange={(e) => {
@@ -170,21 +174,51 @@ function AlertCard({ alert: a, more, onTyping }: { alert: IncomingAlert; more: n
   )
 }
 
+/** درخواست وصل شدن یک سیستم؛ پزشک یا مدیر با یک کلیک قبول می‌کند */
+function RequestCard({ p }: { p: PendingView }) {
+  const call = useCall()
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    play('chime')
+    const t = setTimeout(() => setReady(true), 500)
+    return () => clearTimeout(t)
+  }, [])
+  return (
+    <Box role="alertdialog" aria-label={`درخواست وصل شدن ${p.name}`} sx={{ p: 3, borderTop: '1px solid', borderColor: 'divider' }}>
+      <Typography sx={{ fontSize: 26, fontWeight: 700, overflowWrap: 'anywhere' }}>{p.name} می‌خواد وصل بشه</Typography>
+      <Typography sx={{ color: 'text.secondary', mb: 2 }}>
+        {p.title}، شناسه <span dir="ltr">{p.code}</span>. فقط اگه می‌شناسیش قبول کن.
+      </Typography>
+      <Stack direction="row" sx={{ gap: 1, '& .MuiButton-root': big }}>
+        <Button variant="contained" disabled={!ready} sx={{ flex: 1 }} onClick={() => void call('device.approve', { deviceId: p.id, level: 'staff' })}>
+          وصل کن
+        </Button>
+        <Button color="error" disabled={!ready} onClick={() => void call('device.remove', { deviceId: p.id })}>
+          رد کن
+        </Button>
+        <Button color="inherit" onClick={() => window.neda.hideRequest(p.id)}>
+          بعداً
+        </Button>
+      </Stack>
+    </Box>
+  )
+}
+
 function NoticeRow({ n }: { n: Notice }) {
   return (
     <Stack
       direction="row"
       role="status"
-      sx={{ alignItems: 'center', gap: 1.5, px: 2, py: 1.25, borderTop: '1px solid', borderColor: 'divider' }}
+      sx={{ alignItems: 'center', gap: 2, px: 2.5, py: 2, borderTop: '1px solid', borderColor: 'divider' }}
     >
-      <Box sx={{ width: 12, height: 12, borderRadius: '50%', bgcolor: toneColor[n.tone], flexShrink: 0 }} />
+      <Box sx={{ width: 16, height: 16, borderRadius: '50%', bgcolor: toneColor[n.tone], flexShrink: 0 }} />
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography
-          sx={{ fontWeight: 700, overflowWrap: 'anywhere', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}
+          sx={{ fontWeight: 700, fontSize: 21, overflowWrap: 'anywhere', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}
         >
           {n.who}: {n.text}
         </Typography>
-        <Typography variant="body2" noWrap sx={{ color: 'text.secondary' }}>
+        <Typography noWrap sx={{ color: 'text.secondary' }}>
           {n.about}
         </Typography>
       </Box>

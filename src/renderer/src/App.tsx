@@ -15,13 +15,13 @@ export function App() {
   const app = useApp()
 
   if (!app) return null
-  if (!app.configured) return <Setup />
+  if (!app.configured) return <Setup userName={app.userName} />
   if (app.snapshot && app.conn.state === 'online') return <Home app={app} s={app.snapshot} />
   return <Waiting app={app} />
 }
 
 const deniedText: Record<string, string> = {
-  removed: 'مدیر اصلی این سیستم رو قبول نکرد یا حذفش کرد.',
+  removed: 'مدیر این سیستم رو قبول نکرد یا حذفش کرد. اگه اشتباه شده، دوباره درخواست بده.',
   version: 'نسخه‌ی این برنامه با سیستم مرکزی یکی نیست. هر دو رو به آخرین نسخه آپدیت کن.',
   auth: 'سیستم مرکزی هویت این سیستم رو قبول نکرد. قطع ارتباط کن و دوباره وصل شو.',
   busy: 'سیستم‌های زیادی منتظر تأییدن. چند لحظه‌ی دیگه خودش دوباره تلاش می‌کنه.',
@@ -56,18 +56,26 @@ function Waiting({ app }: { app: AppState }) {
           </Alert>
         ) : conn.state === 'pending' ? (
           <>
-            <Typography variant="h5">منتظر تأیید مدیر اصلی</Typography>
+            <Typography variant="h5">منتظر اجازه‌ی مدیر</Typography>
             <Typography sx={{ color: 'text.secondary' }}>
-              این کد باید با کدی که مدیر اصلی می‌بینه یکی باشه:
+              درخواستت روی صفحه‌ی پزشک یا مدیر رفت. قبول که کنه، خودش وصل می‌شه و دفعه‌های بعد هم خودکاره.
             </Typography>
-            <Typography dir="ltr" sx={{ fontSize: 52, fontWeight: 700, letterSpacing: 8, color: 'primary.main' }}>
-              {conn.code}
+            <CircularProgress />
+            <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+              شناسه‌ی این سیستم: <span dir="ltr">{conn.code}</span>
             </Typography>
           </>
         ) : conn.state === 'denied' ? (
-          <Alert severity="warning" sx={{ textAlign: 'start' }}>
-            {deniedText[conn.reason] ?? 'اتصال رد شد.'}
-          </Alert>
+          <>
+            <Alert severity="warning" sx={{ textAlign: 'start' }}>
+              {deniedText[conn.reason] ?? 'اتصال رد شد.'}
+            </Alert>
+            {conn.reason === 'removed' && (
+              <Button variant="contained" size="large" onClick={() => window.neda.askAgain()}>
+                درخواست دوباره
+              </Button>
+            )}
+          </>
         ) : (
           <>
             <CircularProgress />

@@ -1,17 +1,17 @@
 import DnsIcon from '@mui/icons-material/DnsOutlined'
 import LanIcon from '@mui/icons-material/LanOutlined'
 import { Alert, Button, Card, CardActionArea, Container, List, ListItemButton, ListItemText, Stack, TextField, Typography } from '@mui/material'
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Result } from '../../shared/bridge'
 import { DEFAULT_PORT, type FoundHub } from '../../shared/protocol'
 
 type Mode = 'choose' | 'hub' | 'join'
 
-export function Setup() {
+export function Setup({ userName }: { userName: string }) {
   const [mode, setMode] = useState<Mode>('choose')
   return (
     <Container maxWidth="sm" sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', justifyContent: 'center', py: 4 }}>
-      {mode === 'choose' ? <Choose onPick={setMode} /> : <Form mode={mode} onBack={() => setMode('choose')} />}
+      {mode === 'choose' ? <Choose onPick={setMode} /> : <Form mode={mode} userName={userName} onBack={() => setMode('choose')} />}
     </Container>
   )
 }
@@ -43,9 +43,10 @@ function Choose({ onPick }: { onPick: (m: Mode) => void }) {
   )
 }
 
-function Form({ mode, onBack }: { mode: 'hub' | 'join'; onBack: () => void }) {
+function Form({ mode, userName, onBack }: { mode: 'hub' | 'join'; userName: string; onBack: () => void }) {
   const [workspace, setWorkspace] = useState('')
-  const [name, setName] = useState('')
+  const [name, setName] = useState(userName)
+  const [manual, setManual] = useState(false)
   const [title, setTitle] = useState('')
   const [host, setHost] = useState('')
   const [port, setPort] = useState(DEFAULT_PORT)
@@ -53,18 +54,27 @@ function Form({ mode, onBack }: { mode: 'hub' | 'join'; onBack: () => void }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
-  const search = useCallback(async () => {
-    setHubs(undefined)
-    const list = await window.neda.findHubs()
-    setHubs(list)
-    if (list.length === 1) {
-      setHost(list[0].host)
-      setPort(list[0].port)
-    }
-  }, [])
+  // تا وقتی سیستم مرکزی پیدا نشده، خودش می‌گردد
   useEffect(() => {
-    if (mode === 'join') void search()
-  }, [mode, search])
+    if (mode !== 'join' || manual) return
+    let stop = false
+    void (async () => {
+      while (!stop) {
+        const list = await window.neda.findHubs()
+        if (stop) return
+        setHubs(list)
+        if (list.length) {
+          setHost(list[0].host)
+          setPort(list[0].port)
+          return
+        }
+        await new Promise((r) => setTimeout(r, 1500))
+      }
+    })()
+    return () => {
+      stop = true
+    }
+  }, [mode, manual])
 
   const submit = async (): Promise<void> => {
     setBusy(true)
@@ -96,13 +106,10 @@ function Form({ mode, onBack }: { mode: 'hub' | 'join'; onBack: () => void }) {
       ) : (
         <>
           <Card variant="outlined">
-            {hubs === undefined ? (
-              <Typography sx={{ p: 2 }}>در حال گشتن دنبال سیستم مرکزی…</Typography>
+            {!hubs?.length ? (
+              <Typography sx={{ p: 2 }}>در حال گشتن دنبال سیستم مرکزی… مطمئن شو روشنه و هر دو به یک شبکه وصلن.</Typography>
             ) : (
               <>
-                {hubs.length === 0 && (
-                  <Typography sx={{ p: 2 }}>سیستم مرکزی پیدا نشد. آدرسش رو از «تنظیمات» همون سیستم ببین و پایین وارد کن.</Typography>
-                )}
                 <List disablePadding>
                   {hubs.map((h) => (
                     <ListItemButton
@@ -117,13 +124,15 @@ function Form({ mode, onBack }: { mode: 'hub' | 'join'; onBack: () => void }) {
                     </ListItemButton>
                   ))}
                 </List>
-                <Button onClick={() => void search()} sx={{ m: 1 }}>
-                  جستجوی دوباره
-                </Button>
               </>
             )}
           </Card>
-          <TextField
+          {!manual && (
+            <Button color="inherit" sx={{ alignSelf: 'flex-start' }} onClick={() => setManual(true)}>
+              پیدا نشد؟ وارد کردن دستی آدرس
+            </Button>
+          )}
+          {manual && <TextField
             required
             label="آدرس سیستم مرکزی"
             placeholder="192.168.1.10"
@@ -132,8 +141,9 @@ function Form({ mode, onBack }: { mode: 'hub' | 'join'; onBack: () => void }) {
               setHost(e.target.value)
               setPort(DEFAULT_PORT)
             }}
+            helperText="آدرس توی «تنظیمات» سیستم مرکزی نوشته شده."
             slotProps={{ htmlInput: { dir: 'ltr' } }}
-          />
+          />}
         </>
       )}
       <TextField required label="نام کاربر این سیستم" placeholder="مثلاً خانم رضایی" value={name} onChange={(e) => setName(e.target.value)} slotProps={max} />
@@ -143,7 +153,7 @@ function Form({ mode, onBack }: { mode: 'hub' | 'join'; onBack: () => void }) {
       )}
       {error && <Alert severity="error">{error}</Alert>}
       <Stack direction="row" sx={{ gap: 1 }}>
-        <Button type="submit" variant="contained" size="large" loading={busy}>
+        <Button type="submit" variant="contained" size="large" loading={busy} disabled={mode === 'join' && !host}>
           {mode === 'hub' ? 'راه‌اندازی' : 'وصل شو'}
         </Button>
         <Button size="large" color="inherit" onClick={onBack}>

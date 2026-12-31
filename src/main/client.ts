@@ -71,6 +71,14 @@ export class HubClient extends EventEmitter<Events> {
     this.connect()
   }
 
+  /** درخواست دوباره با همان هویت */
+  restart(): void {
+    this.stop()
+    this.failures = 0
+    this.setStatus({ state: 'connecting' })
+    this.start()
+  }
+
   stop(): void {
     this.stopped = true
     clearTimeout(this.retry)

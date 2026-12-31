@@ -65,7 +65,7 @@ class Page {
   }
   popup() {
     return this.js(`(() => {
-      const w = process.mainModule.require('electron').BrowserWindow.getAllWindows().find((x) => x.getBounds().width < 500)
+      const w = process.mainModule.require('electron').BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().endsWith('#popup'))
       return { visible: w.isVisible(), focused: w.isFocused(), top: w.isAlwaysOnTop(), height: w.getBounds().height } })()`)
   }
   see(text) {
@@ -141,15 +141,22 @@ try {
   await sec.type('نام کاربر', 'خانم رضایی')
   await sec.type('سمت', 'منشی')
   await sec.click('وصل شو')
-  await sec.see('منتظر تأیید')
+  await sec.see('منتظر اجازه')
   const code = await sec.js(`document.body.innerText.match(/\\d{6}/)[0]`)
+  await drPop.see('می‌خواد وصل بشه')
+  await drPop.see(code)
+  await until(async () => (await drMain.popup()).visible, 'request popup visible')
+  await drPop.shot('03-request')
   await sec.shot('03-pending')
   await dr.click('سیستم‌ها')
   await dr.see(code)
   await dr.shot('04-approve')
-  await dr.click('کد یکیه، تأیید')
+  // اول رد، بعد درخواست دوباره و قبول با یک کلیک از روی پاپ‌آپ
+  await drPop.click('رد کن')
+  await sec.click('درخواست دوباره')
+  await drPop.click('وصل کن')
   await sec.see('همه‌چیز آماده‌ست')
-  step('discovery, matching code, approval')
+  step('discovery, refusal, asking again, one-click approval')
   await dr.shot('05-devices')
 
   await dr.click('پیام‌ها')

@@ -16,7 +16,7 @@ export function Devices({ s, boss }: { s: Snapshot; boss: boolean }) {
   return (
     <Stack sx={{ gap: 2 }}>
       {s.pending.map((p) => (
-        <PendingCard key={p.id} p={p} />
+        <PendingCard key={p.id} p={p} owner={owner} />
       ))}
       {[s.self, ...s.devices].map((d) => (
         <Card key={d.id} variant="outlined" sx={{ p: 2 }}>
@@ -42,31 +42,30 @@ export function Devices({ s, boss }: { s: Snapshot; boss: boolean }) {
   )
 }
 
-function PendingCard({ p }: { p: PendingView }) {
+function PendingCard({ p, owner }: { p: PendingView; owner: boolean }) {
   const call = useCall()
   const [level, setLevel] = useState<Level>('staff')
   return (
     <Card variant="outlined" sx={{ p: 2, borderColor: 'primary.main', borderWidth: 2 }}>
       <Typography variant="h6">
-        {p.name}، {p.title}
+        {p.name} می‌خواد وصل بشه
       </Typography>
-      <Typography sx={{ color: 'text.secondary' }}>فقط وقتی تأیید کن که همین کد روی صفحه‌ی اون سیستم هم باشه:</Typography>
-      <Typography dir="ltr" sx={{ fontSize: 36, fontWeight: 700, letterSpacing: 6, color: 'primary.main', textAlign: 'end' }}>
-        {p.code}
+      <Typography sx={{ color: 'text.secondary' }}>
+        {p.title}، شناسه <span dir="ltr">{p.code}</span>. فقط اگه می‌شناسیش قبول کن.
       </Typography>
-      <Stack direction="row" sx={{ gap: 1, mt: 1, flexWrap: 'wrap' }}>
+      <Stack direction="row" sx={{ gap: 1, mt: 1.5, flexWrap: 'wrap' }}>
         <TextField select size="small" label="سطح" value={level} onChange={(e) => setLevel(e.target.value as Level)} sx={{ minWidth: 170 }}>
-          {LEVELS.map((l) => (
+          {LEVELS.filter((l) => owner || l === 'staff').map((l) => (
             <MenuItem key={l} value={l}>
               {levelNames[l]}
             </MenuItem>
           ))}
         </TextField>
-        <Button variant="contained" onClick={() => void call('device.approve', { deviceId: p.id, level }, 'تأیید شد')}>
-          کد یکیه، تأیید
+        <Button variant="contained" onClick={() => void call('device.approve', { deviceId: p.id, level }, 'وصل شد')}>
+          وصل کن
         </Button>
         <Button color="error" onClick={() => void call('device.remove', { deviceId: p.id })}>
-          رد کردن
+          رد کن
         </Button>
       </Stack>
     </Card>
