@@ -21,6 +21,7 @@ const bridge: NedaBridge = {
   popupHeight: (px) => ipcRenderer.send('popup:height', px),
   dismissNotice: (id) => ipcRenderer.send('notice:dismiss', id),
   openMain: () => ipcRenderer.send('main:open'),
+  installUpdate: () => ipcRenderer.send('update:install'),
   openChat: (id) => ipcRenderer.send('chat:open', id),
   chatVisible: (id) => ipcRenderer.send('chat:visible', id),
   onOpenChat: listen('open-chat'),

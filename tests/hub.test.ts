@@ -1,4 +1,7 @@
 import { X509Certificate, randomBytes } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join as joinPath } from 'node:path'
 import { generate } from 'selfsigned'
 import { afterEach, beforeAll, beforeEach, expect, test } from 'vitest'
 import WebSocket from 'ws'
@@ -7,6 +10,7 @@ import { findHubs, startResponder } from '../src/main/discovery'
 import { Hub, hashToken, type HubData } from '../src/main/hub'
 import { diffNotices } from '../src/main/notices'
 import { Store } from '../src/main/store'
+import { downloadUpdate, isNewer, readInstaller } from '../src/main/update'
 import type { AlertContent, ChatMessage, HistoryItem, IncomingAlert, Level, Snapshot } from '../src/shared/protocol'
 
 const makeCert = async () => {
@@ -81,7 +85,7 @@ beforeEach(async () => {
     devices: [{ id: 'doctor', tokenHash: hashToken(doctor.token), name: 'doctor', title: 'x', level: 'owner' }]
   }
   store = new Store(':memory:')
-  hub = new Hub({ data, ...cert, port: 0, save: () => {}, files, store, graceMs: 80 })
+  hub = new Hub({ data, ...cert, port: 0, save: () => {}, files, store, version: '1.2.0', graceMs: 80 })
   await hub.start()
   doctor.connect()
   await until(() => !!doctor.state, 'doctor state')
@@ -383,6 +387,43 @@ test('مزاحم نشو: پیام عادی منتظر می‌ماند و فور�
   expect(doctor.incoming[0].text).toBe('فوری')
   await doctor.client.call('self.dnd', { on: false })
   await until(() => doctor.incoming.length === 2)
+})
+
+test('آپدیت فقط به سیستم تأییدشده و فقط از سیستم مرکزی واقعی می‌رسد', async () => {
+  const dir = mkdtempSync(joinPath(tmpdir(), 'neda-test-'))
+  try {
+    const s = await join('sec')
+    const setup = joinPath(dir, 'setup.exe')
+    const bytes = randomBytes(3_000_000)
+    writeFileSync(setup, bytes)
+    const dest = joinPath(dir, 'got', 'new.exe')
+    const get = (o = {}) =>
+      downloadUpdate({ host: '127.0.0.1', port: hub.port, fingerprint: cert.fingerprint, deviceId: 'sec', token: s.token, dest, ...o })
+    await expect(get()).rejects.toThrow('نداد')
+    hub.setInstaller((await readInstaller(setup))!)
+    await until(() => s.state!.hub.installer)
+    expect(s.state!.hub.version).toBe('1.2.0')
+    await expect(get({ token: 'x'.repeat(64) })).rejects.toThrow('نداد')
+    await expect(get({ fingerprint: 'AA:BB' })).rejects.toThrow('قبلی نیست')
+    expect(existsSync(dest)).toBe(false)
+    let last = 0
+    await get({ onProgress: (n: number) => (last = n) })
+    expect(last).toBe(100)
+    expect(readFileSync(dest).equals(bytes)).toBe(true)
+    // فایلی که بعد از محاسبه‌ی اثر انگشت عوض شده پذیرفته نمی‌شود
+    writeFileSync(setup, randomBytes(3_000_000))
+    rmSync(dest)
+    await expect(get()).rejects.toThrow('ناقص')
+    expect(existsSync(dest)).toBe(false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('مقایسه‌ی نسخه‌ها', () => {
+  expect(isNewer('0.10.0', '0.9.9')).toBe(true)
+  expect(isNewer('1.0.0', '1.0.0')).toBe(false)
+  expect(isNewer('0.4.0', '0.4.1')).toBe(false)
 })
 
 test('پیدا کردن خودکار سیستم مرکزی', async () => {

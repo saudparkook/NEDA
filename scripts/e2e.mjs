@@ -93,9 +93,11 @@ class Page {
 
 const procs = []
 let opened = {}
-function launch(name, port) {
+const setup = join(root, 'fake-setup.exe')
+writeFileSync(setup, Buffer.alloc(20_000_000, 1))
+function launch(name, port, extra = {}) {
   const p = spawn(electron, [`--inspect=127.0.0.1:${port + 100}`, '--use-fake-device-for-media-stream', '.', `--remote-debugging-port=${port}`], {
-    env: { ...process.env, NEDA_PROFILE: join(root, name), NEDA_PORT: '47990', NEDA_HOST: '127.0.0.1' },
+    env: { ...process.env, NEDA_PROFILE: join(root, name), NEDA_PORT: '47990', NEDA_HOST: '127.0.0.1', ...extra },
     stdio: ['ignore', 'ignore', 'pipe']
   })
   p.stderr.on('data', (d) => /Error|\[hub\]|\[config\]/.test(d) && console.error(name, String(d).slice(0, 400)))
@@ -114,7 +116,8 @@ setTimeout(() => {
 const step = (s) => console.log('ok', s)
 
 try {
-  launch('doctor', 9331)
+  // سیستم مرکزی نسخه‌ی جدیدتری دارد
+  launch('doctor', 9331, { NEDA_VERSION: '99.0.0', NEDA_INSTALLER: setup })
   launch('sec', 9332)
   const [dr, drPop, sec, secPop] = await Promise.all([
     Page.open(9331, '#main'), Page.open(9331, '#popup'), Page.open(9332, '#main'), Page.open(9332, '#popup')
@@ -271,6 +274,11 @@ try {
   const again = await Page.open(9333, '#main')
   await again.see('همه‌چیز آماده‌ست')
   step('restart keeps pairing')
+  await again.see('نسخه‌ی جدید ندا آماده‌ست')
+  await again.shot('20-update')
+  await again.click('دریافت و نصب')
+  await again.see('نسخه‌ی جدید دریافت شد')
+  step('phase 4: update offered and downloaded from the hub')
 
   const errors = [dr, drPop, sec, secPop, bar, quick, again].flatMap((p) => p.errors)
   if (errors.length) throw new Error(`renderer errors:\n${errors.join('\n')}`)
@@ -285,7 +293,7 @@ try {
 } finally {
   for (const p of procs) p.kill()
   await sleep(800)
-  for (const n of ['doctor', 'sec']) {
+  for (const n of ['doctor', 'sec', 'fake-setup.exe']) {
     try {
       rmSync(join(root, n), { recursive: true, force: true })
     } catch {

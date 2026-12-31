@@ -7,7 +7,14 @@ export type ConnState =
   | { state: 'online' }
   | { state: 'denied'; reason: string }
 
+export interface UpdateState {
+  version: string
+  state: 'available' | 'downloading' | 'installing' | 'failed'
+  percent?: number
+  error?: string
+}
 export interface AppState {
+  update?: UpdateState
   configured: boolean
   isHub: boolean
   /** خطای بالا آمدن سیستم مرکزی */
@@ -51,6 +58,7 @@ export interface NedaBridge {
   popupHeight(px: number): void
   dismissNotice(id: string): void
   openMain(): void
+  installUpdate(): void
   openChat(deviceId: string): void
   /** کدام گفتگو الان باز است؛ برای همان یکی اعلان لازم نیست */
   chatVisible(deviceId: string): void

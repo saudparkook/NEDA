@@ -223,11 +223,17 @@ export interface Snapshot {
   sent: SentAlert[]
   sounds: SoundView[]
   chats: Record<string, ChatSummary>
+  hub: HubVersion
+}
+export interface HubVersion {
+  version: string
+  /** فایل نصب همین نسخه برای بقیه آماده است */
+  installer: boolean
 }
 
 export type ServerMessage =
   | { t: 'pending'; code: string }
-  | { t: 'denied'; reason: 'removed' | 'version' | 'auth' | 'busy' }
+  | { t: 'denied'; reason: 'removed' | 'version' | 'auth' | 'busy'; hub: HubVersion }
   | { t: 'state'; state: Snapshot }
   | { t: 'incoming'; alerts: IncomingAlert[] }
   | { t: 'chat'; message: ChatMessage }

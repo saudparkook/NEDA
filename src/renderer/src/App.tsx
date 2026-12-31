@@ -28,6 +28,23 @@ const deniedText: Record<string, string> = {
   fingerprint: 'این سیستم مرکزی همون قبلی نیست، برای همین وصل نشدیم. اگه سیستم مرکزی رو عوض کردین، قطع ارتباط کن و دوباره وصل شو.'
 }
 
+function UpdateBanner({ u }: { u: AppState['update'] }) {
+  if (!u) return null
+  const busy = u.state === 'downloading' || u.state === 'installing'
+  return (
+    <Alert
+      severity={u.state === 'failed' ? 'error' : 'info'}
+      sx={{ borderRadius: 0, textAlign: 'start' }}
+      action={!busy && <Button onClick={() => window.neda.installUpdate()}>{u.state === 'failed' ? 'دوباره' : 'دریافت و نصب'}</Button>}
+    >
+      {u.state === 'available' && 'نسخه‌ی جدید ندا آماده‌ست. نصبش اجازه‌ی مدیر ویندوز رو می‌خواد.'}
+      {u.state === 'downloading' && `در حال دریافت نسخه‌ی جدید: ${(u.percent ?? 0).toLocaleString('fa')}٪`}
+      {u.state === 'installing' && 'نسخه‌ی جدید دریافت شد. نصب شروع می‌شه.'}
+      {u.state === 'failed' && u.error}
+    </Alert>
+  )
+}
+
 function Waiting({ app }: { app: AppState }) {
   const { conn } = app
   return (
@@ -60,6 +77,7 @@ function Waiting({ app }: { app: AppState }) {
             </Typography>
           </>
         )}
+        <UpdateBanner u={app.update} />
         <Button color="inherit" onClick={() => void window.neda.leave()}>
           {conn.state === 'pending' ? 'انصراف' : 'قطع ارتباط و راه‌اندازی دوباره'}
         </Button>
@@ -114,6 +132,7 @@ function Home({ app, s }: { app: AppState; s: Snapshot }) {
           یه سیستم جدید منتظر تأیید توئه.
         </Alert>
       )}
+      <UpdateBanner u={app.update} />
       <Container maxWidth="lg" sx={{ py: 3 }}>
         {tab === 'messages' && <Messages s={s} />}
         {tab === 'chat' && <Chat s={s} peer={peer} onPeer={setPeer} />}

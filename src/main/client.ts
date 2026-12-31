@@ -5,6 +5,7 @@ import WebSocket from 'ws'
 import {
   PROTOCOL_VERSION,
   type ChatMessage,
+  type HubVersion,
   type IncomingAlert,
   type Method,
   type Params,
@@ -36,6 +37,7 @@ interface Events {
   state: [Snapshot]
   incoming: [IncomingAlert[]]
   chat: [ChatMessage]
+  hub: [HubVersion]
   pinned: [string]
 }
 
@@ -58,6 +60,10 @@ export class HubClient extends EventEmitter<Events> {
     private readonly relocate?: () => Promise<{ host: string; port: number } | undefined>
   ) {
     super()
+  }
+
+  get target(): Readonly<HubAddress> {
+    return this.address
   }
 
   start(): void {
@@ -139,6 +145,8 @@ export class HubClient extends EventEmitter<Events> {
           })
         case 'denied':
           fatal = msg.reason !== 'busy'
+          // سیستمی که هنوز تأیید نشده اثر انگشت ثابتی ندارد و آپدیت هم نمی‌گیرد
+          if (this.address.fingerprint) this.emit('hub', msg.hub)
           return this.setStatus({ state: 'denied', reason: msg.reason })
         case 'state':
           this.failures = 0
@@ -147,6 +155,7 @@ export class HubClient extends EventEmitter<Events> {
             this.emit('pinned', fingerprint)
           }
           if (this.status.state !== 'online') this.setStatus({ state: 'online' })
+          this.emit('hub', msg.state.hub)
           return void this.emit('state', msg.state)
         case 'incoming':
           return void this.emit('incoming', msg.alerts)

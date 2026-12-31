@@ -1,11 +1,11 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, screen, session, Tray } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, screen, session, shell, Tray } from 'electron'
 import type { Socket } from 'node:dgram'
 import { randomBytes, randomUUID, X509Certificate } from 'node:crypto'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { generate } from 'selfsigned'
 import { z } from 'zod'
-import type { AppState, Notice, PopupState, Result } from '../shared/bridge'
+import type { AppState, Notice, PopupState, Result, UpdateState } from '../shared/bridge'
 import { DEFAULT_PORT, isBoss, methods, type IncomingAlert, type Method, type Snapshot } from '../shared/protocol'
 import { HubClient } from './client'
 import { loadConfig, saveConfig, type Config } from './config'
@@ -13,12 +13,19 @@ import { findHubs, localAddresses, startResponder } from './discovery'
 import { Hub, hashToken, type HubData, type SoundFiles } from './hub'
 import { diffNotices } from './notices'
 import { Store } from './store'
+import { downloadUpdate, isNewer, readInstaller } from './update'
 
 // فقط برای توسعه: اجرای چند نسخه‌ی جدا (با پوشه و پورت جدا) روی یک سیستم
 const profile = !app.isPackaged && process.env.NEDA_PROFILE
 if (profile) app.setPath('userData', profile)
 const hubPort = (!app.isPackaged && Number(process.env.NEDA_PORT)) || DEFAULT_PORT
 const bindHost = (!app.isPackaged && process.env.NEDA_HOST) || undefined
+
+const version = (!app.isPackaged && process.env.NEDA_VERSION) || app.getVersion()
+// installer.nsh فایل نصب را بعد از نصب اینجا کپی می‌کند
+const installerFile =
+  (!app.isPackaged && process.env.NEDA_INSTALLER) ||
+  join(dirname(app.getPath('exe')), 'update', 'Neda-Setup.exe')
 
 app.setAppUserModelId('ir.neda.app')
 if (!app.requestSingleInstanceLock()) app.exit(0)
@@ -43,6 +50,7 @@ let barWin: BrowserWindow | undefined
 let hotkeyError = false
 let activeKey = ''
 let visibleChat = ''
+let update: UpdateState | undefined
 let tray: Tray | undefined
 let quitting = false
 
@@ -261,7 +269,8 @@ function appState(): AppState {
     hotkey: config?.hotkey ?? DEFAULT_HOTKEY,
     hotkeyError,
     bar: !!config?.bar?.on,
-    version: app.getVersion()
+    update,
+    version
   }
 }
 
@@ -325,6 +334,7 @@ async function startNetwork(): Promise<void> {
         host: bindHost,
         files: soundFiles,
         store,
+        version,
         save: (data) => {
           c.hub!.data = data
           persist()
@@ -333,6 +343,7 @@ async function startNetwork(): Promise<void> {
       await hub.start()
       hubError = undefined
       const h = hub
+      void readInstaller(installerFile).then((f) => f && h.setInstaller(f))
       responder = startResponder(() => ({ ...h.info, port: h.port }), undefined, bindHost)
     } catch (e) {
       hub = undefined
@@ -380,6 +391,16 @@ async function startNetwork(): Promise<void> {
     incoming = alerts
     refreshPopup()
   })
+  client.on('hub', (h) => {
+    if (update?.state === 'downloading' || update?.state === 'installing') return
+    const offer = !c.hub && h.installer && isNewer(h.version, version)
+    if (offer === !!update) return
+    update = offer ? { version: h.version, state: 'available' } : undefined
+    refreshApp()
+    if (offer) {
+      addNotices([{ id: `update:${h.version}`, who: 'ندا', about: 'پنجره‌ی ندا رو باز کن و نصبش کن', text: 'نسخه‌ی جدید آماده‌ست', tone: 'info' }])
+    }
+  })
   client.on('chat', (m) => {
     mainWin?.webContents.send('chat', m)
     const from = snapshot?.devices.find((d) => d.id === m.from)
@@ -401,10 +422,43 @@ async function stopNetwork(): Promise<void> {
   store?.close()
   store = undefined
   hubError = undefined
+  update = undefined
   snapshot = undefined
   incoming = []
   notices = []
   refreshPopup()
+}
+
+async function installUpdate(): Promise<void> {
+  if (!update || !config || !client?.target.fingerprint) return
+  if (update.state === 'downloading' || update.state === 'installing') return
+  const next = update.version
+  const { host, port, fingerprint } = client.target
+  const dest = join(app.getPath('userData'), 'updates', 'Neda-Setup.exe')
+  const set = (u: Partial<UpdateState>): void => {
+    update = { version: next, state: 'downloading', ...u }
+    refreshApp()
+  }
+  try {
+    set({ percent: 0 })
+    await downloadUpdate({
+      host,
+      port,
+      fingerprint: fingerprint!,
+      deviceId: config.me.deviceId,
+      token: config.me.token,
+      dest,
+      onProgress: (percent) => set({ percent })
+    })
+    set({ state: 'installing' })
+    if (!app.isPackaged) return
+    // ویندوز اینجا اجازه‌ی مدیر سیستم می‌خواهد؛ اگر رد شود برنامه باز می‌ماند.
+    const error = await shell.openPath(dest)
+    if (error) throw new Error('نصب شروع نشد. دوباره امتحان کن و اجازه‌ی ویندوز رو تأیید کن.')
+    app.quit()
+  } catch (e) {
+    set({ state: 'failed', error: (e as Error).message })
+  }
 }
 
 // ---------- ارتباط با پنجره‌ها ----------
@@ -531,6 +585,7 @@ function registerIpc(): void {
     popupWin.moveTop()
   })
   ipcMain.on('notice:dismiss', (_, id: unknown) => dropNotice(String(id)))
+  ipcMain.on('update:install', () => void installUpdate())
   ipcMain.on('main:open', () => openMain())
   ipcMain.on('chat:open', (_, id: unknown) => {
     openMain()
@@ -605,6 +660,8 @@ void app.whenReady().then(async () => {
     done(permission === 'media' && !!types?.length && types.every((t) => t === 'audio'))
   })
   config = loadConfig(configFile)
+  // فایل آپدیت قبلی دیگر لازم نیست
+  rmSync(join(app.getPath('userData'), 'updates'), { recursive: true, force: true })
   registerIpc()
   tray = new Tray(nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16, quality: 'best' }))
   tray.setContextMenu(

@@ -1,6 +1,8 @@
 // سیستم مرکزی: تنها جایی که دسترسی‌ها بررسی و پیام‌ها پخش می‌شوند.
 // عمداً به Electron وابسته نیست تا بشود جداگانه تستش کرد.
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createServer, type Server } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { WebSocketServer, type WebSocket } from 'ws'
@@ -19,6 +21,7 @@ import {
   type AudioFile,
   type AudioType,
   type DeviceView,
+  type HubVersion,
   type IncomingAlert,
   type Level,
   type Method,
@@ -31,6 +34,7 @@ import {
 import { pairingCode } from './pairing'
 import { starterButtons } from './starter'
 import type { Store } from './store'
+import type { Installer } from './update'
 
 export interface HubDevice {
   id: string
@@ -73,6 +77,7 @@ export interface HubOptions {
   save: (data: HubData) => void
   files: SoundFiles
   store: Store
+  version: string
   /** مهلت برگشتن سیستمی که وسط یک پیام قطع شده */
   graceMs?: number
 }
@@ -110,6 +115,7 @@ class UserError extends Error {}
 const MAX_ALERTS = 200
 const MAX_PENDING = 20
 const MAX_SOUNDS = 30
+const MAX_DOWNLOADS = 3
 /** صداهای ضبط‌شده‌ای که هر سیستم فرستاده ولی هنوز به پیامی وصل نکرده */
 const MAX_LOOSE_VOICES = 3
 const RATE = { count: 40, windowMs: 10_000 }
@@ -132,6 +138,8 @@ export class Hub {
   private readonly voices = new Map<string, Voice>()
   private readonly dnd = new Set<string>()
   private stopping = false
+  private downloads = 0
+  private installer?: Installer
   private purgeTimer?: NodeJS.Timeout
 
   constructor(opts: HubOptions) {
@@ -154,7 +162,7 @@ export class Hub {
       cert: this.opts.cert,
       key: this.opts.key,
       minVersion: 'TLSv1.3'
-    })
+    }, (req, res) => this.serveUpdate(req, res))
     this.wss = new WebSocketServer({ server: this.server, maxPayload: 1.5 * 1024 * 1024 })
     this.wss.on('connection', (ws, req) => {
       // مرورگرها همیشه Origin می‌فرستند؛ برنامه‌ی خودمان نه.
@@ -191,7 +199,39 @@ export class Hub {
     this.grace.clear()
     for (const ws of this.wss?.clients ?? []) ws.terminate()
     await new Promise<void>((r) => (this.wss ? this.wss.close(() => r()) : r()))
+    this.server?.closeAllConnections()
     await new Promise<void>((r) => (this.server ? this.server.close(() => r()) : r()))
+  }
+
+  /** فایل نصب همین نسخه؛ از این به بعد سیستم‌های قدیمی‌تر می‌توانند بگیرندش */
+  setInstaller(installer: Installer): void {
+    this.installer = installer
+    this.broadcast()
+  }
+
+  private hubVersion(): HubVersion {
+    return { version: this.opts.version, installer: !!this.installer }
+  }
+
+  private serveUpdate(req: IncomingMessage, res: ServerResponse): void {
+    const refuse = (code: number): void => void res.writeHead(code, { connection: 'close' }).end()
+    const { 'x-neda-device': id, 'x-neda-token': token } = req.headers
+    const known = this.data.devices.find((d) => d.id === id)
+    if (req.method !== 'GET' || req.url !== '/update' || !this.installer) return refuse(404)
+    if (!known || typeof token !== 'string' || !sameHash(known.tokenHash, hashToken(token))) return refuse(403)
+    if (this.downloads >= MAX_DOWNLOADS) return refuse(503)
+    this.downloads++
+    res.once('close', () => this.downloads--)
+    res.writeHead(200, {
+      'content-type': 'application/octet-stream',
+      'content-length': this.installer.size,
+      'x-neda-sha256': this.installer.sha256,
+      connection: 'close'
+    })
+    const file = createReadStream(this.installer.path)
+    file.on('error', () => res.destroy())
+    res.once('close', () => file.destroy())
+    file.pipe(res)
   }
 
   // ---------- اتصال ----------
@@ -283,7 +323,7 @@ export class Hub {
   }
 
   private deny(ws: WebSocket, reason: 'removed' | 'version' | 'auth' | 'busy'): void {
-    send(ws, { t: 'denied', reason })
+    send(ws, { t: 'denied', reason, hub: this.hubVersion() })
     ws.close()
   }
 
@@ -760,7 +800,8 @@ export class Hub {
         .slice(0, 30)
         .map(({ id, at, content, recipients }) => ({ id, at, content, recipients })),
       sounds: (this.data.sounds ?? []).map((x) => ({ id: x.id, name: x.name, mine: x.by === me.id })),
-      chats: this.opts.store.chatSummary(me.id)
+      chats: this.opts.store.chatSummary(me.id),
+      hub: this.hubVersion()
     }
   }
 
