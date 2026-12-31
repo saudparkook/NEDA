@@ -76,6 +76,11 @@ function Conversation({ id, canChat, unread, empty }: { id: string; canChat: boo
     })
   }, [id, load])
 
+  useEffect(() => {
+    window.neda.chatVisible(id)
+    return () => window.neda.chatVisible('')
+  }, [id])
+
   // تاریخچه از جای دیگری پاک شده
   useEffect(() => {
     if (empty) setList([])

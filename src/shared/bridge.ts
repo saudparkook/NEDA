@@ -52,6 +52,8 @@ export interface NedaBridge {
   dismissNotice(id: string): void
   openMain(): void
   openChat(deviceId: string): void
+  /** کدام گفتگو الان باز است؛ برای همان یکی اعلان لازم نیست */
+  chatVisible(deviceId: string): void
   onOpenChat(cb: (deviceId: string) => void): () => void
   onChat(cb: (m: ChatMessage) => void): () => void
   openQuick(): void

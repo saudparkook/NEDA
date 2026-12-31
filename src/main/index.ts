@@ -42,6 +42,7 @@ let quickWin: BrowserWindow | undefined
 let barWin: BrowserWindow | undefined
 let hotkeyError = false
 let activeKey = ''
+let visibleChat = ''
 let tray: Tray | undefined
 let quitting = false
 
@@ -275,7 +276,9 @@ function refreshApp(): void {
 
 function addNotices(list: Notice[]): void {
   // وقتی پنل جلوی چشم است، وضعیت زنده همان‌جا دیده می‌شود.
-  if (!list.length || mainWin?.isFocused()) return
+  const focused = !!mainWin?.isFocused()
+  list = list.filter((n) => !focused || (n.chatWith && n.chatWith !== visibleChat))
+  if (!list.length) return
   notices = [...notices, ...list].slice(-4)
   for (const n of list) {
     setTimeout(() => dropNotice(n.id), n.tone === 'info' && !n.chatWith ? 5000 : 12_000)
@@ -535,6 +538,7 @@ function registerIpc(): void {
     notices = notices.filter((n) => n.chatWith !== id)
     refreshPopup()
   })
+  ipcMain.on('chat:visible', (_, id: unknown) => (visibleChat = String(id)))
   ipcMain.on('quick:open', () => openQuick())
   ipcMain.on('quick:hide', () => quickWin?.hide())
   ipcMain.on('window:height', (e, px: unknown) => {

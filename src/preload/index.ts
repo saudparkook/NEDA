@@ -22,6 +22,7 @@ const bridge: NedaBridge = {
   dismissNotice: (id) => ipcRenderer.send('notice:dismiss', id),
   openMain: () => ipcRenderer.send('main:open'),
   openChat: (id) => ipcRenderer.send('chat:open', id),
+  chatVisible: (id) => ipcRenderer.send('chat:visible', id),
   onOpenChat: listen('open-chat'),
   onChat: listen('chat'),
   openQuick: () => ipcRenderer.send('quick:open'),
