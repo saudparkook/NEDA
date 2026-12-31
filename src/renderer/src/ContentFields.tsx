@@ -1,11 +1,12 @@
 // تنظیمات یک پیام؛ هم در پیام فوری استفاده می‌شود هم در ویرایش دکمه‌ها.
 import VolumeUpIcon from '@mui/icons-material/VolumeUpOutlined'
 import { Autocomplete, Box, Chip, FormControlLabel, IconButton, MenuItem, Stack, Switch, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material'
-import { COLORS, DEFAULT_ACTIONS, SOUNDS, type AlertContent, type AlertKind, type DeviceView, type SoundName } from '../../shared/protocol'
+import { COLORS, DEFAULT_ACTIONS, SOUNDS, type AlertContent, type AlertKind, type DeviceView, type SoundRef, type SoundView } from '../../shared/protocol'
 import { play } from './sound'
 import { colorInfo, soundNames } from './theme'
 
 interface Props {
+  sounds: SoundView[]
   value: AlertContent
   onChange: (patch: Partial<AlertContent>) => void
 }
@@ -66,7 +67,11 @@ const timeoutOptions = [0, 20, 60, 120, 300]
 const seconds = (n: number): string =>
   n === 0 ? 'خاموش' : n < 60 ? `${n.toLocaleString('fa')} ثانیه` : `${(n / 60).toLocaleString('fa')} دقیقه`
 
-export function MoreFields({ value: v, onChange }: Props) {
+export const knownSound = (sound: SoundRef, sounds: SoundView[]): SoundRef =>
+  !sound.startsWith('custom:') || sounds.some((s) => `custom:${s.id}` === sound) ? sound : 'chime'
+
+export function MoreFields({ value: v, sounds, onChange }: Props) {
+  const soundValue = knownSound(v.sound, sounds)
   return (
     <Stack sx={{ gap: 2 }}>
       {v.kind !== 'read' && (
@@ -86,10 +91,15 @@ export function MoreFields({ value: v, onChange }: Props) {
       )}
       <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ gap: 2 }}>
         <Stack direction="row" sx={{ flex: 1, alignItems: 'center' }}>
-          <TextField select fullWidth size="small" label="صدا" value={v.sound} onChange={(e) => onChange({ sound: e.target.value as SoundName })}>
+          <TextField select fullWidth size="small" label="صدا" value={soundValue} onChange={(e) => onChange({ sound: e.target.value as SoundRef })}>
             {SOUNDS.map((s) => (
               <MenuItem key={s} value={s}>
                 {soundNames[s]}
+              </MenuItem>
+            ))}
+            {sounds.map((s) => (
+              <MenuItem key={s.id} value={`custom:${s.id}`}>
+                {s.name}
               </MenuItem>
             ))}
           </TextField>

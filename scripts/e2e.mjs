@@ -58,6 +58,11 @@ class Page {
     return result.result.value
   }
   /** وضعیت واقعی پنجره‌ی اعلان از خود Electron؛ فقط برای اتصال به پردازه‌ی اصلی */
+  win(title) {
+    return this.js(`(() => {
+      const w = process.mainModule.require('electron').BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().endsWith('${title}'))
+      return w && { visible: w.isVisible(), focused: w.isFocused(), height: w.getBounds().height } })()`)
+  }
   popup() {
     return this.js(`(() => {
       const w = process.mainModule.require('electron').BrowserWindow.getAllWindows().find((x) => x.getBounds().width < 500)
@@ -89,7 +94,7 @@ class Page {
 const procs = []
 let opened = {}
 function launch(name, port) {
-  const p = spawn(electron, [`--inspect=127.0.0.1:${port + 100}`, '.', `--remote-debugging-port=${port}`], {
+  const p = spawn(electron, [`--inspect=127.0.0.1:${port + 100}`, '--use-fake-device-for-media-stream', '.', `--remote-debugging-port=${port}`], {
     env: { ...process.env, NEDA_PROFILE: join(root, name), NEDA_PORT: '47990', NEDA_HOST: '127.0.0.1' },
     stdio: ['ignore', 'ignore', 'pipe']
   })
@@ -105,7 +110,7 @@ setTimeout(() => {
   console.error('FAIL: took too long')
   for (const p of procs) p.kill()
   process.exit(1)
-}, 75_000)
+}, 90_000)
 const step = (s) => console.log('ok', s)
 
 try {
@@ -189,6 +194,44 @@ try {
   await dr.shot('12-settings')
   step('custom button, settings')
 
+  await dr.click('پیام‌ها')
+  await dr.click('ضبط صدا')
+  await dr.see('تمام شد')
+  await sleep(2200)
+  await dr.click('تمام شد')
+  await dr.see('خودکار پخش بشه')
+  await dr.shot('13-voice-composer')
+  await dr.click('ارسال')
+  await secPop.see('پیام صوتی')
+  await secPop.see('در حال پخش')
+  await secPop.shot('14-voice-popup')
+  await secPop.see('پخش پیام صوتی')
+  await secPop.click('دیدم، بدون جواب')
+  step('phase 2: record, send, autoplay to the end')
+
+  const key = await drMain.js(`process.mainModule.require('electron').globalShortcut.isRegistered('Control+Alt+M')`)
+  if (!key) throw new Error('hotkey not registered')
+  await dr.js('window.neda.setPrefs({ bar: true })')
+  const bar = await Page.open(9331, '#bar')
+  await until(async () => (await drMain.win('#bar'))?.visible, 'bar visible')
+  await bar.see('نفر بعدی')
+  await bar.shot('15-bar')
+  await bar.click('نفر بعدی')
+  await secPop.see('نفر بعدی رو بفرست داخل')
+  await secPop.click('چشم')
+  await bar.click('پیام فوری')
+  const quick = await Page.open(9331, '#quick')
+  await quick.see('چی می‌خوای بگی')
+  await until(async () => (await drMain.win('#quick'))?.visible, 'quick visible')
+  await sleep(300)
+  await quick.type('چی می‌خوای بگی', 'پرونده رو بیار')
+  await quick.shot('16-quick')
+  await quick.click('ارسال')
+  await secPop.see('پرونده رو بیار')
+  await until(async () => !(await drMain.win('#quick')).visible, 'quick hides after sending')
+  await dr.js('window.neda.setPrefs({ bar: false })')
+  step('phase 2: hotkey, floating bar, quick window')
+
   procs[1].kill()
   await dr.click('سیستم‌ها')
   await dr.see('آفلاین')
@@ -202,7 +245,7 @@ try {
   await again.see('همه‌چیز آماده‌ست')
   step('restart keeps pairing')
 
-  const errors = [dr, drPop, sec, secPop, again].flatMap((p) => p.errors)
+  const errors = [dr, drPop, sec, secPop, bar, quick, again].flatMap((p) => p.errors)
   if (errors.length) throw new Error(`renderer errors:\n${errors.join('\n')}`)
   console.log('PASS', shots)
 } catch (e) {

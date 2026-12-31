@@ -3,6 +3,7 @@ import { Box, Button, IconButton, Stack, TextField, Typography } from '@mui/mate
 import { useEffect, useRef, useState } from 'react'
 import type { Notice, PopupState } from '../../shared/bridge'
 import type { IncomingAlert } from '../../shared/protocol'
+import { VoicePlayer } from './Voice'
 import { play } from './sound'
 import { colorInfo } from './theme'
 import { useCall } from './toast'
@@ -64,13 +65,14 @@ function AlertCard({ alert: a, more, onTyping }: { alert: IncomingAlert; more: n
   const [busy, setBusy] = useState(false)
   // کلیکی که برای پیام قبلی بود روی پیام تازه ننشیند
   const [ready, setReady] = useState(false)
+  const talking = useRef(false)
   const c = colorInfo[a.color]
 
   useEffect(() => {
     void window.neda.call('alert.delivered', { alertId: a.id })
     play(a.sound)
     const t = setTimeout(() => setReady(true), 500)
-    const r = a.repeatSec > 0 ? setInterval(() => play(a.sound), a.repeatSec * 1000) : undefined
+    const r = a.repeatSec > 0 ? setInterval(() => talking.current || play(a.sound), a.repeatSec * 1000) : undefined
     return () => {
       clearTimeout(t)
       clearInterval(r)
@@ -110,6 +112,7 @@ function AlertCard({ alert: a, more, onTyping }: { alert: IncomingAlert; more: n
         </Typography>
       </Box>
       <Stack sx={{ p: 2, gap: 1.5 }}>
+        {a.voice && <VoicePlayer voice={a.voice} onTalking={(on) => (talking.current = on)} />}
         {a.actions.length > 0 && (
           <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
             {a.actions.map((x, i) => (

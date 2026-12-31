@@ -20,6 +20,10 @@ const bridge: NedaBridge = {
   setAutoStart: (on) => ipcRenderer.invoke('autostart', on),
   popupHeight: (px) => ipcRenderer.send('popup:height', px),
   dismissNotice: (id) => ipcRenderer.send('notice:dismiss', id),
-  openMain: () => ipcRenderer.send('main:open')
+  openMain: () => ipcRenderer.send('main:open'),
+  openQuick: () => ipcRenderer.send('quick:open'),
+  hideQuick: () => ipcRenderer.send('quick:hide'),
+  windowHeight: (px) => ipcRenderer.send('window:height', px),
+  setPrefs: (p) => ipcRenderer.invoke('prefs', p)
 }
 contextBridge.exposeInMainWorld('neda', bridge)

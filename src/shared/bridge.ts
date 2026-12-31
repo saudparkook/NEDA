@@ -16,6 +16,10 @@ export interface AppState {
   snapshot?: Snapshot
   addresses: string[]
   autoStart: boolean
+  /** خالی یعنی خاموش */
+  hotkey: string
+  hotkeyError: boolean
+  bar: boolean
   version: string
 }
 export interface Notice {
@@ -45,4 +49,8 @@ export interface NedaBridge {
   popupHeight(px: number): void
   dismissNotice(id: string): void
   openMain(): void
+  openQuick(): void
+  hideQuick(): void
+  windowHeight(px: number): void
+  setPrefs(p: { hotkey?: string; bar?: boolean }): Promise<Result>
 }

@@ -16,6 +16,8 @@ import {
   type AlertButton,
   type AlertContent,
   type AlertKind,
+  type AudioFile,
+  type AudioType,
   type DeviceView,
   type IncomingAlert,
   type Level,
@@ -43,6 +45,19 @@ export interface HubData {
   /** managerId -> staffId -> access */
   access: Record<string, Record<string, Access>>
   buttons: Record<string, AlertButton[]>
+  sounds?: StoredSound[]
+}
+export interface StoredSound {
+  id: string
+  name: string
+  mime: AudioType
+  by: string
+}
+/** جای نگه‌داری فایل صداهای دلخواه */
+export interface SoundFiles {
+  read(id: string): string
+  write(id: string, base64: string): void
+  remove(id: string): void
 }
 export interface HubOptions {
   data: HubData
@@ -53,6 +68,7 @@ export interface HubOptions {
   /** خالی یعنی همه‌ی کارت‌های شبکه */
   host?: string
   save: (data: HubData) => void
+  files: SoundFiles
   /** مهلت برگشتن سیستمی که وسط یک پیام قطع شده */
   graceMs?: number
 }
@@ -73,6 +89,11 @@ interface LiveAlert {
   recipients: Recipient[]
   timer?: NodeJS.Timeout
 }
+interface Voice extends AudioFile {
+  by: string
+  /** پیامی که این صدا را با خود دارد */
+  alertId?: string
+}
 interface Pending {
   ws: WebSocket
   device: HubDevice
@@ -84,6 +105,9 @@ class UserError extends Error {}
 
 const MAX_ALERTS = 200
 const MAX_PENDING = 20
+const MAX_SOUNDS = 30
+/** صداهای ضبط‌شده‌ای که هر سیستم فرستاده ولی هنوز به پیامی وصل نکرده */
+const MAX_LOOSE_VOICES = 3
 const RATE = { count: 40, windowMs: 10_000 }
 
 export const hashToken = (token: string): string =>
@@ -101,6 +125,7 @@ export class Hub {
   private readonly pending = new Map<string, Pending>()
   private readonly grace = new Map<string, NodeJS.Timeout>()
   private alerts: LiveAlert[] = []
+  private readonly voices = new Map<string, Voice>()
 
   constructor(opts: HubOptions) {
     this.opts = opts
@@ -121,7 +146,7 @@ export class Hub {
       key: this.opts.key,
       minVersion: 'TLSv1.3'
     })
-    this.wss = new WebSocketServer({ server: this.server, maxPayload: 64 * 1024 })
+    this.wss = new WebSocketServer({ server: this.server, maxPayload: 1.5 * 1024 * 1024 })
     this.wss.on('connection', (ws, req) => {
       // مرورگرها همیشه Origin می‌فرستند؛ برنامه‌ی خودمان نه.
       if (req.headers.origin) return ws.terminate()
@@ -308,6 +333,14 @@ export class Hub {
         return this.respond(me, p)
       case 'alert.cancel':
         return this.cancel(me, p)
+      case 'voice.put':
+        return this.putVoice(me, p)
+      case 'audio.get':
+        return this.getAudio(me, p)
+      case 'sound.add':
+        return this.addSound(me, p)
+      case 'sound.delete':
+        return this.deleteSound(me, p)
       case 'button.save':
         return this.saveButton(me, p)
       case 'button.delete':
@@ -335,6 +368,10 @@ export class Hub {
         })
       : this.data.devices.filter((d) => this.canSend(me, d))
     if (!targets.length) throw new UserError('گیرنده‌ای برای این پیام وجود نداره.')
+    const voice = p.content.voice && this.voices.get(p.content.voice.audioId)
+    if (p.content.voice && (!voice || voice.by !== me.id || voice.alertId)) {
+      throw new UserError('صدای ضبط‌شده پیدا نشد؛ دوباره ضبط کن.')
+    }
 
     const now = Date.now()
     const alert: LiveAlert = {
@@ -357,7 +394,9 @@ export class Hub {
         this.pushState(alert.from)
       }, p.content.timeoutSec * 1000)
     }
+    if (voice) voice.alertId = alert.id
     this.alerts.unshift(alert)
+    this.settle(alert)
     this.trim()
     for (const r of alert.recipients) if (isOpen(r)) this.pushIncoming(r.deviceId)
     this.pushState(me.id)
@@ -369,6 +408,7 @@ export class Hub {
     const dropped = this.alerts.splice(MAX_ALERTS)
     for (const a of dropped) {
       clearTimeout(a.timer)
+      this.dropVoice(a)
       for (const r of a.recipients) if (isOpen(r)) this.pushIncoming(r.deviceId)
     }
   }
@@ -436,7 +476,53 @@ export class Hub {
   }
 
   private settle(a: LiveAlert): void {
-    if (!a.recipients.some(isOpen)) clearTimeout(a.timer)
+    if (a.recipients.some(isOpen)) return
+    clearTimeout(a.timer)
+    this.dropVoice(a)
+  }
+
+  private dropVoice(a: LiveAlert): void {
+    if (a.content.voice) this.voices.delete(a.content.voice.audioId)
+  }
+
+  private putVoice(me: HubDevice, p: AudioFile): { audioId: string } {
+    const loose = [...this.voices].filter(([, v]) => v.by === me.id && !v.alertId)
+    if (loose.length >= MAX_LOOSE_VOICES) this.voices.delete(loose[0][0])
+    const audioId = randomUUID()
+    this.voices.set(audioId, { ...p, by: me.id })
+    return { audioId }
+  }
+
+  private getAudio(me: HubDevice, p: { audioId: string }): AudioFile {
+    const sound = this.data.sounds?.find((x) => x.id === p.audioId)
+    if (sound) return { mime: sound.mime, data: this.opts.files.read(sound.id) }
+    const voice = this.voices.get(p.audioId)
+    const alert = voice && this.alerts.find((a) => a.id === voice.alertId)
+    if (!voice || !alert?.recipients.some((r) => r.deviceId === me.id && isOpen(r))) {
+      throw new UserError('این صدا دیگه در دسترس نیست.')
+    }
+    return { mime: voice.mime, data: voice.data }
+  }
+
+  private addSound(me: HubDevice, p: Params<'sound.add'>): void {
+    if (!isBoss(me.level)) throw new UserError('فقط مدیر می‌تونه صدا اضافه کنه.')
+    const sounds = (this.data.sounds ??= [])
+    if (sounds.length >= MAX_SOUNDS) throw new UserError('حداکثر ۳۰ صدای دلخواه می‌شه داشت.')
+    const id = randomUUID()
+    this.opts.files.write(id, p.data)
+    sounds.push({ id, name: p.name, mime: p.mime, by: me.id })
+    this.persist()
+    this.broadcast()
+  }
+
+  private deleteSound(me: HubDevice, p: { id: string }): void {
+    const s = this.data.sounds?.find((x) => x.id === p.id)
+    if (!s) return
+    if (s.by !== me.id && me.level !== 'owner') throw new UserError('این صدا مال مدیر دیگه‌ایه.')
+    this.data.sounds = this.data.sounds!.filter((x) => x.id !== p.id)
+    this.persist()
+    this.opts.files.remove(p.id)
+    this.broadcast()
   }
 
   private saveButton(me: HubDevice, p: AlertButton): void {
@@ -571,7 +657,8 @@ export class Hub {
       sent: this.alerts
         .filter((a) => a.from === me.id)
         .slice(0, 30)
-        .map(({ id, at, content, recipients }) => ({ id, at, content, recipients }))
+        .map(({ id, at, content, recipients }) => ({ id, at, content, recipients })),
+      sounds: (this.data.sounds ?? []).map((x) => ({ id: x.id, name: x.name, mine: x.by === me.id }))
     }
   }
 
@@ -593,7 +680,7 @@ export class Hub {
       if (!a.recipients.some((r) => r.deviceId === deviceId && isOpen(r))) continue
       const from = this.data.devices.find((d) => d.id === a.from)
       const kind = this.effectiveKind(a, deviceId)
-      const { text, color, sound, urgent, repeatSec } = a.content
+      const { text, color, sound, urgent, repeatSec, voice } = a.content
       open.push({
         id: a.id,
         at: a.at,
@@ -605,7 +692,8 @@ export class Hub {
         kind,
         actions: this.actionsFor(a, kind),
         urgent,
-        repeatSec
+        repeatSec,
+        voice
       })
     }
     // فوری‌ها جلوتر، بقیه به ترتیب رسیدن

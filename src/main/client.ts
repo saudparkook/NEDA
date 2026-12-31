@@ -80,7 +80,8 @@ export class HubClient extends EventEmitter<Events> {
       const timer = setTimeout(() => {
         this.waiting.delete(id)
         reject(new Error('سیستم مرکزی جواب نداد.'))
-      }, 8000)
+        // صدا حجیم‌تر است
+      }, /^(voice|audio|sound)\./.test(method) ? 30_000 : 8000)
       this.waiting.set(id, { resolve, reject, timer })
       ws.send(JSON.stringify({ t: 'req', id, method, params }))
     })

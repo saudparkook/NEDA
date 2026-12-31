@@ -1,18 +1,15 @@
 import { Alert, AppBar, Box, Button, Chip, CircularProgress, Container, Stack, Tab, Tabs, Toolbar, Typography } from '@mui/material'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { AppState } from '../../shared/bridge'
 import { isBoss, type Snapshot } from '../../shared/protocol'
 import { Devices } from './Devices'
 import { Messages } from './Messages'
 import { Settings } from './Settings'
 import { Setup } from './Setup'
+import { useApp } from './hooks'
 
 export function App() {
-  const [app, setApp] = useState<AppState>()
-  useEffect(() => {
-    void window.neda.getApp().then(setApp)
-    return window.neda.onApp(setApp)
-  }, [])
+  const app = useApp()
 
   if (!app) return null
   if (!app.configured) return <Setup />

@@ -1,7 +1,7 @@
 // شکل همه‌ی پیام‌هایی که بین سیستم مرکزی و بقیه رد و بدل می‌شود.
 import { z } from 'zod'
 
-export const PROTOCOL_VERSION = 1
+export const PROTOCOL_VERSION = 2
 export const DEFAULT_PORT = 47810
 export const DISCOVERY_PORT = 47811
 
@@ -16,6 +16,8 @@ export const RESPOND_LEVELS = ['none', 'ack', 'reply'] as const
 export type Level = (typeof LEVELS)[number]
 export type AlertColor = (typeof COLORS)[number]
 export type SoundName = (typeof SOUNDS)[number]
+/** صدای آماده یا صدای دلخواهی که در سیستم مرکزی ذخیره شده */
+export type SoundRef = SoundName | `custom:${string}`
 export type AlertKind = (typeof KINDS)[number]
 export type RespondLevel = (typeof RESPOND_LEVELS)[number]
 
@@ -24,10 +26,28 @@ export const DEFAULT_ACTIONS = ['اومدم', '۲ دقیقه دیگه', 'الا�
 const id = z.string().min(1).max(64)
 const label = z.string().trim().min(1).max(40)
 
+export const MAX_VOICE_SEC = 60
+export const MAX_AUDIO_BYTES = 1024 * 1024
+export const AUDIO_TYPES = ['audio/webm', 'audio/ogg', 'audio/mpeg', 'audio/wav', 'audio/mp4'] as const
+export type AudioType = (typeof AUDIO_TYPES)[number]
+const audio = {
+  mime: z.enum(AUDIO_TYPES),
+  /** base64 */
+  data: z.string().min(4).max(Math.ceil(MAX_AUDIO_BYTES / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/)
+}
+export interface AudioFile {
+  mime: AudioType
+  data: string
+}
+const soundRef = z.union([
+  z.enum(SOUNDS),
+  z.string().regex(/^custom:[\w-]{1,64}$/) as unknown as z.ZodType<`custom:${string}`>
+])
+
 export const alertContentSchema = z.object({
   text: z.string().trim().min(1).max(500),
   color: z.enum(COLORS),
-  sound: z.enum(SOUNDS),
+  sound: soundRef,
   kind: z.enum(KINDS),
   actions: z.array(label).max(4),
   urgent: z.boolean(),
@@ -36,13 +56,16 @@ export const alertContentSchema = z.object({
   /** فاصله‌ی تکرار صدا؛ صفر یعنی بدون تکرار */
   repeatSec: z.number().int().min(0).max(300),
   /** بعد از این مدت بی‌جوابی، فرستنده خبردار می‌شود؛ صفر یعنی خاموش */
-  timeoutSec: z.number().int().min(0).max(3600)
+  timeoutSec: z.number().int().min(0).max(3600),
+  voice: z
+    .object({ audioId: id, seconds: z.number().int().min(1).max(MAX_VOICE_SEC), autoplay: z.boolean() })
+    .optional()
 })
 export type AlertContent = z.infer<typeof alertContentSchema>
 
 const recipients = z.array(id).max(100)
 
-export const buttonSchema = alertContentSchema.extend({
+export const buttonSchema = alertContentSchema.omit({ voice: true }).extend({
   id,
   title: label,
   /** خالی یعنی همه‌ی کسانی که فرستنده اجازه‌ی پیام دادن به آن‌ها را دارد */
@@ -78,6 +101,11 @@ export const methods = {
     text: z.string().trim().min(1).max(500).optional()
   }),
   'alert.cancel': z.object({ alertId: id }),
+  /** صدای ضبط‌شده؛ فقط در حافظه می‌ماند تا پیامش بسته شود */
+  'voice.put': z.object(audio),
+  'audio.get': z.object({ audioId: id }),
+  'sound.add': z.object({ name: label, ...audio }),
+  'sound.delete': z.object({ id }),
   'button.save': buttonSchema,
   'button.delete': z.object({ id }),
   'access.set': z.object({ deviceId: id, access: accessSchema }),
@@ -134,11 +162,17 @@ export interface IncomingAlert {
   fromTitle: string
   text: string
   color: AlertColor
-  sound: SoundName
+  sound: SoundRef
   kind: AlertKind
   actions: string[]
   urgent: boolean
   repeatSec: number
+  voice?: AlertContent['voice']
+}
+export interface SoundView {
+  id: string
+  name: string
+  mine: boolean
 }
 export interface Snapshot {
   workspace: { hubId: string; name: string; staffToStaff: boolean }
@@ -149,6 +183,7 @@ export interface Snapshot {
   /** اجازه‌هایی که من به هر کارمند داده‌ام */
   access: Record<string, Access>
   sent: SentAlert[]
+  sounds: SoundView[]
 }
 
 export type ServerMessage =

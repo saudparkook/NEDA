@@ -16,6 +16,12 @@ let cert: Awaited<ReturnType<typeof makeCert>>
 let hub: Hub
 let data: HubData
 const peers: Peer[] = []
+const disk = new Map<string, string>()
+const files = {
+  read: (id: string) => disk.get(id)!,
+  write: (id: string, d: string) => void disk.set(id, d),
+  remove: (id: string) => void disk.delete(id)
+}
 
 const until = async (ok: () => boolean, what = 'condition'): Promise<void> => {
   const end = Date.now() + 4000
@@ -70,7 +76,7 @@ beforeEach(async () => {
     hubId: 'h1', name: 'مطب', staffToStaff: false, access: {}, buttons: {},
     devices: [{ id: 'doctor', tokenHash: hashToken(doctor.token), name: 'doctor', title: 'x', level: 'owner' }]
   }
-  hub = new Hub({ data, ...cert, port: 0, save: () => {}, graceMs: 80 })
+  hub = new Hub({ data, ...cert, port: 0, save: () => {}, files, graceMs: 80 })
   await hub.start()
   doctor.connect()
   await until(() => !!doctor.state, 'doctor state')
@@ -270,6 +276,39 @@ test('لغو پیام، دکمه‌ها و محدودیت تعداد درخوا�
     Array.from({ length: 60 }, () => s.client.call('alert.seen', { alertId }))
   )
   expect(many.some((r) => r.status === 'rejected' && /زیاده/.test(String(r.reason)))).toBe(true)
+})
+
+test('پیام صوتی فقط به گیرنده می‌رسد و بعد از بسته شدن پاک می‌شود', async () => {
+  const [a, b] = [await join('a'), await join('b')]
+  const data = Buffer.alloc(200_000, 7).toString('base64')
+  const { audioId } = (await doctor.client.call('voice.put', { mime: 'audio/webm', data })) as { audioId: string }
+  const voice = { audioId, seconds: 5, autoplay: true }
+  await expect(b.client.call('audio.get', { audioId })).rejects.toThrow('در دسترس')
+  await doctor.client.call('alert.send', { to: ['a'], content: content({ voice }) })
+  await until(() => a.incoming.length === 1)
+  expect(a.incoming[0].voice).toEqual(voice)
+  expect(await a.client.call('audio.get', { audioId })).toEqual({ mime: 'audio/webm', data })
+  await expect(b.client.call('audio.get', { audioId })).rejects.toThrow('در دسترس')
+  // یک صدا را نمی‌شود دوباره یا از طرف کس دیگری فرستاد
+  await expect(doctor.client.call('alert.send', { to: ['b'], content: content({ voice }) })).rejects.toThrow('ضبط')
+  await a.client.call('alert.seen', { alertId: a.incoming[0].id })
+  await expect(a.client.call('audio.get', { audioId })).rejects.toThrow('در دسترس')
+  await expect(doctor.client.call('voice.put', { mime: 'audio/webm', data: '<x>' })).rejects.toThrow()
+})
+
+test('صدای دلخواه را فقط مدیر اضافه و فقط صاحبش یا مدیر اصلی حذف می‌کند', async () => {
+  const s = await join('sec')
+  const m = await join('mgr', 'manager')
+  const sound = { name: 'زنگ مطب', mime: 'audio/mpeg' as const, data: 'AAAA' }
+  await expect(s.client.call('sound.add', sound)).rejects.toThrow('مدیر')
+  await doctor.client.call('sound.add', sound)
+  await until(() => m.state!.sounds.length === 1)
+  const { id } = m.state!.sounds[0]
+  expect(await s.client.call('audio.get', { audioId: id })).toEqual({ mime: 'audio/mpeg', data: 'AAAA' })
+  await expect(m.client.call('sound.delete', { id })).rejects.toThrow('دیگه')
+  await doctor.client.call('sound.delete', { id })
+  await until(() => s.state!.sounds.length === 0)
+  expect(disk.size).toBe(0)
 })
 
 test('پیدا کردن خودکار سیستم مرکزی', async () => {

@@ -1,4 +1,4 @@
-import type { SoundName } from '../../shared/protocol'
+import type { AudioFile, SoundName, SoundRef } from '../../shared/protocol'
 
 let ctx: AudioContext | undefined
 
@@ -14,7 +14,30 @@ const tunes: Record<Exclude<SoundName, 'none'>, { wave: OscillatorType; notes: N
   soft: { wave: 'sine', notes: [[587, 0, 0.5, 0.25]] }
 }
 
-export function play(name: SoundName): void {
+const cache = new Map<string, string>()
+
+/** صدا را از سیستم مرکزی می‌گیرد و آدرس قابل پخش برمی‌گرداند */
+export async function loadAudio(audioId: string): Promise<string | undefined> {
+  const r = await window.neda.call('audio.get', { audioId })
+  if (!r.ok) return undefined
+  const { mime, data } = r.data as AudioFile
+  const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+  return URL.createObjectURL(new Blob([bytes], { type: mime }))
+}
+
+export function play(sound: SoundRef): void {
+  if (!sound.startsWith('custom:')) return beep(sound as SoundName)
+  void playCustom(sound.slice(7)).catch(() => beep('chime')) // اگر حذف شده، بی‌صدا نماند
+}
+
+async function playCustom(id: string): Promise<void> {
+  const url = cache.get(id) ?? (await loadAudio(id))
+  if (!url) throw new Error('missing sound')
+  cache.set(id, url)
+  await new Audio(url).play()
+}
+
+function beep(name: SoundName): void {
   if (name === 'none') return
   ctx ??= new AudioContext()
   void ctx.resume()

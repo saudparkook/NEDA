@@ -1,16 +1,16 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, screen, session, Tray } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, screen, session, Tray } from 'electron'
 import type { Socket } from 'node:dgram'
 import { randomBytes, randomUUID, X509Certificate } from 'node:crypto'
-import { rmSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { generate } from 'selfsigned'
 import { z } from 'zod'
 import type { AppState, Notice, PopupState, Result } from '../shared/bridge'
-import { DEFAULT_PORT, methods, type IncomingAlert, type Method, type Snapshot } from '../shared/protocol'
+import { DEFAULT_PORT, isBoss, methods, type IncomingAlert, type Method, type Snapshot } from '../shared/protocol'
 import { HubClient } from './client'
 import { loadConfig, saveConfig, type Config } from './config'
 import { findHubs, localAddresses, startResponder } from './discovery'
-import { Hub, hashToken, type HubData } from './hub'
+import { Hub, hashToken, type HubData, type SoundFiles } from './hub'
 import { diffNotices } from './notices'
 
 // فقط برای توسعه: اجرای چند نسخه‌ی جدا (با پوشه و پورت جدا) روی یک سیستم
@@ -23,6 +23,8 @@ app.setAppUserModelId('ir.neda.app')
 if (!app.requestSingleInstanceLock()) app.exit(0)
 
 const POPUP_WIDTH = 440
+const QUICK_WIDTH = 620
+const DEFAULT_HOTKEY = 'Control+Alt+M'
 const configFile = join(app.getPath('userData'), 'config.json')
 let config: Config | undefined
 let hub: Hub | undefined
@@ -34,6 +36,10 @@ let incoming: IncomingAlert[] = []
 let notices: Notice[] = []
 let mainWin: BrowserWindow | undefined
 let popupWin: BrowserWindow | undefined
+let quickWin: BrowserWindow | undefined
+let barWin: BrowserWindow | undefined
+let hotkeyError = false
+let activeKey = ''
 let tray: Tray | undefined
 let quitting = false
 
@@ -110,6 +116,110 @@ function createPopup(): void {
   load(popupWin, 'popup')
 }
 
+/** پنجره‌ی کوچک نوشتن یا گفتن پیام فوری، با کلید میانبر */
+function openQuick(): void {
+  if (!snapshot?.devices.some((d) => d.canSend)) return openMain()
+  if (!quickWin) {
+    const win = new BrowserWindow({
+      width: QUICK_WIDTH,
+      height: 420,
+      show: false,
+      frame: false,
+      resizable: false,
+      minimizable: false,
+      maximizable: false,
+      alwaysOnTop: true,
+      title: 'پیام فوری ندا',
+      icon: iconPath,
+      webPreferences
+    })
+    quickWin = win
+    win.on('close', (e) => {
+      if (quitting) return
+      e.preventDefault()
+      win.hide()
+    })
+    load(win, 'quick')
+    win.once('ready-to-show', () => showQuick(win))
+    return
+  }
+  showQuick(quickWin)
+}
+function showQuick(win: BrowserWindow): void {
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+  const [, h] = win.getSize()
+  win.setPosition(
+    Math.round(area.x + (area.width - QUICK_WIDTH) / 2),
+    Math.round(area.y + Math.max(0, (area.height - h) / 3))
+  )
+  win.show()
+  win.focus()
+}
+
+/** نوار شناور؛ پیش‌فرض خاموش و فقط برای مدیر/پزشک */
+function syncBar(): void {
+  const want = !!config?.bar?.on && !!snapshot && isBoss(snapshot.self.level)
+  if (!want) {
+    barWin?.destroy()
+    barWin = undefined
+    return
+  }
+  if (barWin) return
+  const area = screen.getPrimaryDisplay().workArea
+  const width = 196
+  const saved = config!.bar!
+  const x = saved.x ?? area.x + area.width - width - 16
+  const y = saved.y ?? area.y + 120
+  // اگر مانیتور قبلی دیگر وصل نیست، نوار نباید بیرون صفحه بماند
+  const on = screen.getDisplayMatching({ x, y, width, height: 60 }).workArea
+  const win = new BrowserWindow({
+    width,
+    height: 300,
+    x: Math.min(Math.max(x, on.x), on.x + on.width - width),
+    y: Math.min(Math.max(y, on.y), on.y + on.height - 120),
+    show: false,
+    frame: false,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    // کلیک روی نوار نباید کیبورد را از برنامه‌ی فعلی بگیرد
+    focusable: false,
+    title: 'نوار ندا',
+    webPreferences
+  })
+  barWin = win
+  win.setAlwaysOnTop(true, 'floating')
+  win.once('ready-to-show', () => win.showInactive())
+  win.on('moved', () => {
+    if (!config) return
+    const [bx, by] = win.getPosition()
+    config.bar = { on: true, x: bx, y: by }
+    persist()
+  })
+  load(win, 'bar')
+}
+
+/** کلید فقط وقتی گرفته می‌شود که این کاربر اجازه‌ی ارسال دارد */
+function applyHotkey(): void {
+  const allowed = !!config && !!snapshot?.devices.some((d) => d.canSend)
+  const key = allowed ? (config?.hotkey ?? DEFAULT_HOTKEY) : ''
+  if (key === activeKey) return
+  globalShortcut.unregisterAll()
+  hotkeyError = false
+  activeKey = key
+  if (!key) return
+  try {
+    hotkeyError = !globalShortcut.register(key, () => {
+      if (quickWin?.isVisible() && quickWin.isFocused()) quickWin.hide()
+      else openQuick()
+    })
+  } catch {
+    hotkeyError = true
+  }
+}
+
 function openMain(): void {
   if (!mainWin) return
   if (mainWin.isMinimized()) mainWin.restore()
@@ -145,12 +255,18 @@ function appState(): AppState {
     snapshot,
     addresses: localAddresses(),
     autoStart: app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin,
+    hotkey: config?.hotkey ?? DEFAULT_HOTKEY,
+    hotkeyError,
+    bar: !!config?.bar?.on,
     version: app.getVersion()
   }
 }
 
 function refreshApp(): void {
-  mainWin?.webContents.send('app', appState())
+  syncBar()
+  applyHotkey()
+  const state = appState()
+  for (const w of [mainWin, quickWin, barWin]) w?.webContents.send('app', state)
   const online = client?.status.state === 'online'
   tray?.setToolTip(!config ? 'ندا: راه‌اندازی نشده' : online ? 'ندا: وصل' : 'ندا: قطع')
 }
@@ -181,6 +297,16 @@ function enableAutoStart(): void {
   if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] })
 }
 
+const soundDir = join(app.getPath('userData'), 'sounds')
+const soundFiles: SoundFiles = {
+  read: (id) => readFileSync(join(soundDir, id)).toString('base64'),
+  write: (id, data) => {
+    mkdirSync(soundDir, { recursive: true })
+    writeFileSync(join(soundDir, id), Buffer.from(data, 'base64'))
+  },
+  remove: (id) => rmSync(join(soundDir, id), { force: true })
+}
+
 async function startNetwork(): Promise<void> {
   if (!config) return
   const c = config
@@ -190,6 +316,7 @@ async function startNetwork(): Promise<void> {
         ...c.hub,
         port: c.address.port,
         host: bindHost,
+        files: soundFiles,
         save: (data) => {
           c.hub!.data = data
           persist()
@@ -274,6 +401,14 @@ const setupSchema = personSchema.extend({ workspace: z.string().trim().min(1).ma
 const joinSchema = personSchema.extend({
   host: z.string().trim().regex(/^[\w.:-]{1,253}$/),
   port: z.number().int().min(1).max(65535)
+})
+const prefsSchema = z.object({
+  hotkey: z
+    .string()
+    .regex(/^$|^(Control\+)?(Alt\+)?(Shift\+)?([A-Z0-9]|F\d{1,2}|Space)$/)
+    .refine((k) => k === '' || /Control|Alt|F\d/.test(k))
+    .optional(),
+  bar: z.boolean().optional()
 })
 const newIdentity = (p: { name: string; title: string }): Config['me'] => ({
   deviceId: randomUUID(),
@@ -360,7 +495,9 @@ function registerIpc(): void {
     await stopNetwork()
 
     rmSync(configFile, { force: true })
+    rmSync(soundDir, { recursive: true, force: true })
     config = undefined
+    quickWin?.hide()
     refreshApp()
     return { ok: true, data: true }
   })
@@ -378,6 +515,35 @@ function registerIpc(): void {
   })
   ipcMain.on('notice:dismiss', (_, id: unknown) => dropNotice(String(id)))
   ipcMain.on('main:open', () => openMain())
+  ipcMain.on('quick:open', () => openQuick())
+  ipcMain.on('quick:hide', () => quickWin?.hide())
+  ipcMain.on('window:height', (e, px: unknown) => {
+    const win = BrowserWindow.fromWebContents(e.sender)
+    if (!win || (win !== quickWin && win !== barWin)) return
+    if (typeof px !== 'number' || !Number.isFinite(px)) return
+    const { x, y, width } = win.getBounds()
+    const max = screen.getDisplayMatching(win.getBounds()).workArea.height - 40
+    win.setBounds({ x, y, width, height: Math.min(Math.max(60, Math.ceil(px)), max) })
+  })
+  ipcMain.handle('prefs', (_, raw: unknown): Result => {
+    const p = prefsSchema.safeParse(raw)
+    if (!p.success || !config) return fail('این کلید قابل استفاده نیست.')
+    if (p.data.bar !== undefined) config.bar = { ...config.bar, on: p.data.bar }
+    if (p.data.hotkey !== undefined) {
+      const old = config.hotkey
+      config.hotkey = p.data.hotkey
+      applyHotkey()
+      if (hotkeyError) {
+        config.hotkey = old
+        applyHotkey()
+        refreshApp()
+        return fail('برنامه‌ی دیگه‌ای از این کلید استفاده می‌کنه. یکی دیگه انتخاب کن.')
+      }
+    }
+    persist()
+    refreshApp()
+    return { ok: true, data: null }
+  })
 }
 
 async function confirmQuit(): Promise<void> {
@@ -400,6 +566,7 @@ async function confirmQuit(): Promise<void> {
 
 app.on('second-instance', openMain)
 app.on('before-quit', () => (quitting = true))
+app.on('will-quit', () => globalShortcut.unregisterAll())
 app.on('window-all-closed', () => {})
 app.on('web-contents-created', (_, wc) => {
   wc.on('will-navigate', (e) => e.preventDefault())
@@ -408,13 +575,18 @@ app.on('web-contents-created', (_, wc) => {
 
 void app.whenReady().then(async () => {
   Menu.setApplicationMenu(null)
-  session.defaultSession.setPermissionRequestHandler((_, __, done) => done(false))
+  // فقط میکروفون، فقط برای پنجره‌های خود برنامه
+  session.defaultSession.setPermissionRequestHandler((_, permission, done, details) => {
+    const types = 'mediaTypes' in details ? details.mediaTypes : undefined
+    done(permission === 'media' && !!types?.length && types.every((t) => t === 'audio'))
+  })
   config = loadConfig(configFile)
   registerIpc()
   tray = new Tray(nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16, quality: 'best' }))
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: 'باز کردن ندا', click: openMain },
+      { label: 'پیام فوری', click: openQuick },
       { type: 'separator' },
       { label: 'خروج', click: () => void confirmQuit() }
     ])

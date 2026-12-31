@@ -1,7 +1,8 @@
 import { Button, Card, FormControlLabel, Stack, Switch, TextField, Typography } from '@mui/material'
 import { useState } from 'react'
 import type { AppState } from '../../shared/bridge'
-import type { Snapshot } from '../../shared/protocol'
+import { isBoss, type Snapshot } from '../../shared/protocol'
+import { Hotkey, Sounds } from './SettingsExtra'
 import { useCall } from './toast'
 
 export function Settings({ app, s }: { app: AppState; s: Snapshot }) {
@@ -35,6 +36,8 @@ export function Settings({ app, s }: { app: AppState; s: Snapshot }) {
           />
         </Card>
       )}
+      {s.devices.some((d) => d.canSend) && <Hotkey app={app} boss={isBoss(s.self.level)} />}
+      {isBoss(s.self.level) && <Sounds s={s} />}
       <Card variant="outlined" sx={{ p: 2 }}>
         <Typography variant="h6" component="h2" sx={{ mb: 1 }}>
           این سیستم

@@ -10,6 +10,9 @@ export interface Config {
   hubId?: string
   hub?: { data: HubData; cert: string; key: string; fingerprint: string }
   trayHintShown?: boolean
+  /** کلید میانبر پیام فوری؛ خالی یعنی خاموش */
+  hotkey?: string
+  bar?: { on: boolean; x?: number; y?: number }
 }
 
 const PREFIX = 'enc:'

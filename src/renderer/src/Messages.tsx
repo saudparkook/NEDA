@@ -1,9 +1,9 @@
 import AddIcon from '@mui/icons-material/Add'
 import EditIcon from '@mui/icons-material/EditOutlined'
-import SendIcon from '@mui/icons-material/Send'
-import { Box, Button, ButtonBase, Card, Chip, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack, Switch, TextField, Typography } from '@mui/material'
+import { Box, Button, ButtonBase, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack, Switch, TextField, Typography } from '@mui/material'
 import { useState } from 'react'
-import type { AlertButton, AlertContent, RecipientView, SentAlert, Snapshot } from '../../shared/protocol'
+import type { AlertButton, RecipientView, SentAlert, Snapshot } from '../../shared/protocol'
+import { Composer } from './Composer'
 import { ColorPicker, KindPicker, MoreFields, Recipients, emptyContent } from './ContentFields'
 import { colorInfo } from './theme'
 import { useCall } from './toast'
@@ -27,7 +27,14 @@ export function Messages({ s }: { s: Snapshot }) {
     <Box sx={{ display: 'grid', gap: 3, gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1.6fr) minmax(0, 1fr)' } }}>
       <Stack sx={{ gap: 3 }}>
         <Buttons s={s} />
-        <Composer s={s} />
+        <section>
+          <Typography variant="h6" component="h2" sx={{ mb: 1.5 }}>
+            پیام فوری
+          </Typography>
+          <Card variant="outlined" sx={{ p: 2 }}>
+            <Composer s={s} />
+          </Card>
+        </section>
       </Stack>
       <Sent list={s.sent} />
     </Box>
@@ -115,7 +122,7 @@ function ButtonDialog({ s, initial, exists, onClose }: { s: Snapshot; initial: A
             <ColorPicker value={b.color} onChange={(color) => patch({ color })} />
             <FormControlLabel control={<Switch checked={b.urgent} onChange={(_, urgent) => patch({ urgent })} />} label="فوری" />
           </Stack>
-          <MoreFields value={b} onChange={patch} />
+          <MoreFields value={b} sounds={s.sounds} onChange={patch} />
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
@@ -132,83 +139,6 @@ function ButtonDialog({ s, initial, exists, onClose }: { s: Snapshot; initial: A
         </Button>
       </DialogActions>
     </Dialog>
-  )
-}
-
-const MEMORY = 'neda.composer'
-function remembered(): { to: string[]; content: AlertContent } {
-  try {
-    const m = JSON.parse(localStorage.getItem(MEMORY) ?? '') as { to: string[]; content: AlertContent }
-    return { to: m.to, content: { ...emptyContent, ...m.content, text: '', urgent: false } }
-  } catch {
-    return { to: [], content: emptyContent }
-  }
-}
-
-function Composer({ s }: { s: Snapshot }) {
-  const call = useCall()
-  const [{ to, content }, set] = useState(remembered)
-  const [more, setMore] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const targets = s.devices.filter((d) => d.canSend)
-  const valid = to.filter((id) => targets.some((d) => d.id === id))
-  // اگر گیرنده‌ی انتخاب‌شده دیگر نیست، پیام نباید بی‌خبر برای «همه» برود.
-  const lost = to.length > 0 && valid.length === 0
-  const patch = (p: Partial<AlertContent>): void => set((x) => ({ ...x, content: { ...x.content, ...p } }))
-
-  const submit = async (): Promise<void> => {
-    if (!content.text.trim() || busy || lost) return
-    setBusy(true)
-    if (await call('alert.send', { to: valid, content }, 'فرستاده شد')) {
-      localStorage.setItem(MEMORY, JSON.stringify({ to: valid, content: { ...content, text: '' } }))
-      patch({ text: '', urgent: false })
-    }
-    setBusy(false)
-  }
-
-  return (
-    <section>
-      <Typography variant="h6" component="h2" sx={{ mb: 1.5 }}>
-        پیام فوری
-      </Typography>
-      <Card variant="outlined" sx={{ p: 2 }}>
-        <Stack sx={{ gap: 2 }}>
-          <TextField
-            multiline
-            minRows={2}
-            maxRows={6}
-            label="چی می‌خوای بگی؟"
-            helperText="Enter برای ارسال، Shift+Enter برای خط بعد"
-            value={content.text}
-            onChange={(e) => patch({ text: e.target.value })}
-            onKeyDown={(e) => {
-              if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
-              e.preventDefault()
-              void submit()
-            }}
-            slotProps={{ htmlInput: { maxLength: 500 } }}
-          />
-          <Recipients devices={targets} value={to} onChange={(v) => set((x) => ({ ...x, to: v }))} />
-          {lost && <Typography color="error">گیرنده‌ی قبلی دیگه در دسترس نیست. یکی رو انتخاب کن.</Typography>}
-          <Stack direction="row" sx={{ gap: 2, flexWrap: 'wrap', alignItems: 'center' }}>
-            <KindPicker value={content.kind} onChange={(kind) => patch({ kind })} />
-            <ColorPicker value={content.color} onChange={(color) => patch({ color })} />
-            <FormControlLabel control={<Switch checked={content.urgent} onChange={(_, urgent) => patch({ urgent })} />} label="فوری" />
-          </Stack>
-          <Collapse in={more} unmountOnExit>
-            <MoreFields value={content} onChange={patch} />
-          </Collapse>
-          <Stack direction="row" sx={{ gap: 1 }}>
-            <Button variant="contained" size="large" startIcon={<SendIcon sx={{ transform: 'scaleX(-1)' }} />} disabled={!content.text.trim() || lost} loading={busy} loadingPosition="start" onClick={() => void submit()}>
-              ارسال
-            </Button>
-            <Button color="inherit" onClick={() => setMore(!more)} aria-expanded={more}>
-              {more ? 'گزینه‌های کمتر' : 'صدا، تکرار و دکمه‌های جواب'}
-            </Button>
-          </Stack>
-        </Stack>
-      </Card>
-    </section>
   )
 }
 
