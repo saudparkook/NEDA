@@ -229,6 +229,7 @@ try {
   await quick.click('ارسال')
   await secPop.see('پرونده رو بیار')
   await until(async () => !(await drMain.win('#quick')).visible, 'quick hides after sending')
+  await secPop.click('دیدم، بدون جواب')
   await dr.js('window.neda.setPrefs({ bar: false })')
   step('phase 2: hotkey, floating bar, quick window')
 

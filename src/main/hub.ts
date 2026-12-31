@@ -131,6 +131,7 @@ export class Hub {
   private alerts: LiveAlert[] = []
   private readonly voices = new Map<string, Voice>()
   private readonly dnd = new Set<string>()
+  private stopping = false
   private purgeTimer?: NodeJS.Timeout
 
   constructor(opts: HubOptions) {
@@ -183,6 +184,7 @@ export class Hub {
   }
 
   async stop(): Promise<void> {
+    this.stopping = true
     clearInterval(this.purgeTimer)
     for (const a of this.alerts) clearTimeout(a.timer)
     for (const t of this.grace.values()) clearTimeout(t)
@@ -267,7 +269,8 @@ export class Hub {
       }
     })
     ws.once('close', () => {
-      if (this.online.get(device.id) !== ws) return
+      // موقع خاموش شدن، تایمر تازه‌ای نباید بعد از بسته شدن فایل داده کار کند
+      if (this.stopping || this.online.get(device.id) !== ws) return
       this.online.delete(device.id)
       this.grace.set(
         device.id,
