@@ -1,0 +1,282 @@
+import { X509Certificate, randomBytes } from 'node:crypto'
+import { generate } from 'selfsigned'
+import { afterEach, beforeAll, beforeEach, expect, test } from 'vitest'
+import WebSocket from 'ws'
+import { HubClient, type HubAddress } from '../src/main/client'
+import { findHubs, startResponder } from '../src/main/discovery'
+import { Hub, hashToken, type HubData } from '../src/main/hub'
+import { diffNotices } from '../src/main/notices'
+import type { AlertContent, IncomingAlert, Level, Snapshot } from '../src/shared/protocol'
+
+const makeCert = async () => {
+  const p = await generate([{ name: 'commonName', value: 'Neda' }], { keyType: 'ec', curve: 'P-256' })
+  return { cert: p.cert, key: p.private, fingerprint: new X509Certificate(p.cert).fingerprint256 }
+}
+let cert: Awaited<ReturnType<typeof makeCert>>
+let hub: Hub
+let data: HubData
+const peers: Peer[] = []
+
+const until = async (ok: () => boolean, what = 'condition'): Promise<void> => {
+  const end = Date.now() + 4000
+  while (!ok()) {
+    if (Date.now() > end) throw new Error(`timeout: ${what}`)
+    await new Promise((r) => setTimeout(r, 5))
+  }
+}
+
+class Peer {
+  token = randomBytes(32).toString('hex')
+  state?: Snapshot
+  incoming: IncomingAlert[] = []
+  client!: HubClient
+  constructor(public id: string) {
+    peers.push(this)
+  }
+  connect(address: Partial<HubAddress> = {}): this {
+    this.client = new HubClient(
+      { deviceId: this.id, token: this.token, name: this.id, title: 'x' },
+      { host: '127.0.0.1', port: hub.port, ...address }
+    )
+    this.client.on('state', (s) => (this.state = s))
+    this.client.on('incoming', (a) => (this.incoming = a))
+    this.client.start()
+    return this
+  }
+  status(alert: number, who: string) {
+    return this.state!.sent[alert].recipients.find((r) => r.deviceId === who)!
+  }
+}
+const content = (o: Partial<AlertContent> = {}): AlertContent => ({
+  text: 'بیا داخل', color: 'blue', sound: 'chime', kind: 'action', actions: ['اومدم', 'صبر کن'],
+  urgent: false, stopOnFirst: false, repeatSec: 0, timeoutSec: 0, ...o
+})
+
+let doctor: Peer
+const join = async (id: string, level: Level = 'staff'): Promise<Peer> => {
+  const p = new Peer(id).connect()
+  await until(() => !!doctor.state?.pending.some((x) => x.id === id), `${id} pending`)
+  await doctor.client.call('device.approve', { deviceId: id, level })
+  await until(() => p.client.status.state === 'online', `${id} online`)
+  return p
+}
+
+beforeAll(async () => {
+  cert = await makeCert()
+})
+beforeEach(async () => {
+  doctor = new Peer('doctor')
+  data = {
+    hubId: 'h1', name: 'مطب', staffToStaff: false, access: {}, buttons: {},
+    devices: [{ id: 'doctor', tokenHash: hashToken(doctor.token), name: 'doctor', title: 'x', level: 'owner' }]
+  }
+  hub = new Hub({ data, ...cert, port: 0, save: () => {}, graceMs: 80 })
+  await hub.start()
+  doctor.connect()
+  await until(() => !!doctor.state, 'doctor state')
+})
+afterEach(async () => {
+  for (const p of peers.splice(0)) p.client?.stop()
+  await hub.stop()
+})
+
+test('سناریو ۱: صدا زدن منشی و جواب فوری', async () => {
+  const s = await join('sec')
+  await doctor.client.call('alert.send', { to: ['sec'], content: content() })
+  await until(() => s.incoming.length === 1)
+  await s.client.call('alert.delivered', { alertId: s.incoming[0].id })
+  await until(() => doctor.status(0, 'sec').status === 'delivered')
+  await s.client.call('alert.respond', { alertId: s.incoming[0].id, action: 'اومدم' })
+  await until(() => doctor.status(0, 'sec').status === 'answered')
+  expect(doctor.status(0, 'sec').answer).toBe('اومدم')
+  await until(() => s.incoming.length === 0)
+})
+
+test('سناریو ۲: نوع پیام در سیستم مرکزی اجرا می‌شود', async () => {
+  const s = await join('sec')
+  await doctor.client.call('alert.send', { to: ['sec'], content: content({ kind: 'read' }) })
+  await until(() => s.incoming.length === 1)
+  const id = s.incoming[0].id
+  expect(s.incoming[0].actions).toEqual([])
+  await expect(s.client.call('alert.respond', { alertId: id, action: 'اومدم' })).rejects.toThrow('خواندنی')
+  await s.client.call('alert.seen', { alertId: id })
+  await until(() => doctor.status(0, 'sec').status === 'seen')
+
+  await doctor.client.call('alert.send', { to: ['sec'], content: content() })
+  await until(() => s.incoming.length === 1)
+  const id2 = s.incoming[0].id
+  await expect(s.client.call('alert.respond', { alertId: id2, text: 'سلام' })).rejects.toThrow('متنی')
+  await expect(s.client.call('alert.respond', { alertId: id2, action: 'جعلی' })).rejects.toThrow()
+
+  await doctor.client.call('alert.send', { to: ['sec'], content: content({ kind: 'reply' }) })
+  await until(() => s.incoming.length === 2)
+  await s.client.call('alert.respond', { alertId: s.incoming[1].id, text: 'دو نفر موندن' })
+  await until(() => doctor.status(0, 'sec').answer === 'دو نفر موندن')
+})
+
+test('سناریو ۳: بی‌جواب ماندن به فرستنده خبر داده می‌شود', async () => {
+  await join('sec')
+  const before = doctor.state!
+  await doctor.client.call('alert.send', { to: ['sec'], content: content({ timeoutSec: 1 }) })
+  await until(() => doctor.state!.sent[0]?.recipients[0].late === true)
+  expect(diffNotices(before, doctor.state!).at(-1)?.tone).toBe('warn')
+})
+
+test('سناریو ۴: قبول یک نفر هشدار بقیه را قطع می‌کند، جواب منفی نه', async () => {
+  const [a, b, c] = [await join('a'), await join('b'), await join('c')]
+  await doctor.client.call('alert.send', { to: [], content: content({ stopOnFirst: true }) })
+  await until(() => [a, b, c].every((p) => p.incoming.length === 1))
+  const alertId = a.incoming[0].id
+  await a.client.call('alert.respond', { alertId, action: 'صبر کن' })
+  await until(() => doctor.status(0, 'a').status === 'answered')
+  expect(b.incoming.length).toBe(1)
+  await b.client.call('alert.respond', { alertId, action: 'اومدم' })
+  await until(() => c.incoming.length === 0)
+  await until(() => doctor.status(0, 'c').status === 'stopped')
+})
+
+test('سناریو ۵: پیام گیرنده‌ی آفلاین بعداً پخش نمی‌شود', async () => {
+  const s = await join('sec')
+  s.client.stop()
+  await until(() => !doctor.state!.devices[0].online)
+  await doctor.client.call('alert.send', { to: ['sec'], content: content() })
+  await until(() => doctor.state!.sent.length === 1)
+  expect(doctor.status(0, 'sec').status).toBe('missed')
+  s.connect()
+  await until(() => s.client.status.state === 'online')
+  await new Promise((r) => setTimeout(r, 50))
+  expect(s.incoming).toEqual([])
+})
+
+test('قطعی کوتاه پیام باز را از بین نمی‌برد ولی قطعی طولانی ثبت می‌شود', async () => {
+  const s = await join('sec')
+  await doctor.client.call('alert.send', { to: ['sec'], content: content() })
+  await until(() => s.incoming.length === 1)
+  s.client.stop()
+  s.incoming = []
+  s.connect()
+  await until(() => s.incoming.length === 1, 'redelivery')
+  s.client.stop()
+  await until(() => doctor.status(0, 'sec').status === 'missed')
+})
+
+test('سناریو ۶: پیام فوری در صف جلوتر است', async () => {
+  const s = await join('sec')
+  for (const [text, urgent] of [['۱', false], ['۲', false], ['فوری', true]] as const) {
+    await doctor.client.call('alert.send', { to: ['sec'], content: content({ text, urgent }) })
+  }
+  await until(() => s.incoming.length === 3)
+  expect(s.incoming.map((x) => x.text)).toEqual(['فوری', '۱', '۲'])
+})
+
+test('سناریو ۷: کارمند فقط با اجازه‌ی همان مدیر پیام می‌دهد', async () => {
+  const s = await join('sec')
+  const d2 = await join('doctor2', 'manager')
+  const send = (to: string) => s.client.call('alert.send', { to: [to], content: content() })
+  await expect(send('doctor')).rejects.toThrow('اجازه')
+  await d2.client.call('access.set', { deviceId: 'sec', access: { respond: 'none', initiate: true } })
+  await expect(send('doctor')).rejects.toThrow('اجازه')
+  await send('doctor2')
+  await until(() => d2.incoming.length === 1)
+  // ناظر برای دکتر دوم، ولی نه برای دکتر اول
+  await d2.client.call('alert.send', { to: ['sec'], content: content({ kind: 'reply' }) })
+  await until(() => s.incoming.length === 1)
+  expect(s.incoming[0].kind).toBe('read')
+  await doctor.client.call('alert.send', { to: ['sec'], content: content({ kind: 'reply' }) })
+  await until(() => s.incoming.length === 2)
+  expect(s.incoming[1].kind).toBe('reply')
+})
+
+test('ارتباط کارمندها با هم با اجازه‌ی مدیر اصلی است', async () => {
+  const [a, b] = [await join('a'), await join('b')]
+  const send = () => a.client.call('alert.send', { to: ['b'], content: content() })
+  await expect(send()).rejects.toThrow('اجازه')
+  await doctor.client.call('workspace.update', { name: 'مطب', staffToStaff: true })
+  await send()
+  await until(() => b.incoming.length === 1)
+})
+
+test('کارمند و مدیر معمولی نمی‌توانند کار مدیر اصلی را بکنند', async () => {
+  const s = await join('sec')
+  const m = await join('mgr', 'manager')
+  for (const p of [s, m]) {
+    await expect(
+      p.client.call('device.update', { deviceId: p.id, name: 'x', title: 'x', level: 'owner' })
+    ).rejects.toThrow('مدیر اصلی')
+    await expect(p.client.call('device.remove', { deviceId: 'doctor' })).rejects.toThrow()
+    expect(p.state!.pending).toEqual([])
+  }
+  await expect(
+    s.client.call('access.set', { deviceId: 's', access: { respond: 'reply', initiate: true } })
+  ).rejects.toThrow('فقط مدیر')
+  await expect(doctor.client.call('device.remove', { deviceId: 'doctor' })).rejects.toThrow('حداقل')
+  await expect(
+    doctor.client.call('device.update', { deviceId: 'doctor', name: 'x', title: 'x', level: 'staff' })
+  ).rejects.toThrow('حداقل')
+})
+
+test('سیستم جدید تا تأیید نشود چیزی نمی‌بیند و کد دو طرف یکی است', async () => {
+  const p = new Peer('new').connect()
+  await until(() => p.client.status.state === 'pending')
+  await until(() => doctor.state!.pending.length === 1)
+  expect(p.client.status).toEqual({ state: 'pending', code: doctor.state!.pending[0].code })
+  expect(p.state).toBeUndefined()
+  await expect(p.client.call('alert.send', { to: [], content: content() })).rejects.toThrow()
+  await doctor.client.call('device.remove', { deviceId: 'new' })
+  await until(() => p.client.status.state === 'denied')
+})
+
+test('توکن اشتباه، گواهی اشتباه، مرورگر و پیام خراب رد می‌شوند', async () => {
+  await join('sec')
+  const thief = new Peer('sec').connect()
+  await until(() => thief.client.status.state === 'denied')
+  expect(thief.client.status).toEqual({ state: 'denied', reason: 'auth' })
+
+  const other = await makeCert()
+  const wary = new Peer('wary').connect({ fingerprint: other.fingerprint })
+  await until(() => wary.client.status.state === 'denied')
+  expect(wary.client.status).toEqual({ state: 'denied', reason: 'fingerprint' })
+  expect(doctor.state!.pending).toEqual([])
+
+  const closed = (opts: object, first?: string) =>
+    new Promise<void>((resolve) => {
+      const ws = new WebSocket(`wss://127.0.0.1:${hub.port}`, { rejectUnauthorized: false, ...opts })
+      ws.on('open', () => first && ws.send(first))
+      ws.on('error', () => {})
+      ws.on('close', () => resolve())
+    })
+  await closed({ origin: 'https://evil.example' })
+  await closed({}, '{"t":"req"}')
+})
+
+test('حذف سیستم فوراً دسترسی‌اش را قطع می‌کند', async () => {
+  const s = await join('sec')
+  await doctor.client.call('device.remove', { deviceId: 'sec' })
+  await until(() => s.client.status.state === 'denied')
+  expect(data.devices.map((d) => d.id)).toEqual(['doctor'])
+})
+
+test('لغو پیام، دکمه‌ها و محدودیت تعداد درخواست', async () => {
+  const s = await join('sec')
+  expect(doctor.state!.buttons.length).toBe(3)
+  await doctor.client.call('button.save', { ...content(), id: 'b1', title: 'چای', to: ['sec'] })
+  await until(() => doctor.state!.buttons.length === 4)
+  const { alertId } = (await doctor.client.call('alert.send', { to: ['sec'], content: content() })) as { alertId: string }
+  await until(() => s.incoming.length === 1)
+  await expect(s.client.call('alert.cancel', { alertId })).rejects.toThrow()
+  await doctor.client.call('alert.cancel', { alertId })
+  await until(() => s.incoming.length === 0)
+  const many = await Promise.allSettled(
+    Array.from({ length: 60 }, () => s.client.call('alert.seen', { alertId }))
+  )
+  expect(many.some((r) => r.status === 'rejected' && /زیاده/.test(String(r.reason)))).toBe(true)
+})
+
+test('پیدا کردن خودکار سیستم مرکزی', async () => {
+  const r = startResponder(() => ({ hubId: 'h1', name: 'مطب', port: 1234 }), 47899)
+  await new Promise<void>((ok) => r.once('listening', ok))
+  const found = await findHubs(400, 47899)
+  r.close()
+  expect(found).toHaveLength(1)
+  expect(found[0]).toMatchObject({ hubId: 'h1', name: 'مطب', port: 1234 })
+})

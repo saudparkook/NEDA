@@ -1,0 +1,26 @@
+appId: ir.neda.app
+productName: Neda
+directories:
+  output: release
+files:
+  - out/**
+  - resources/**
+  - package.json
+electronLanguages: [fa, en-US]
+win:
+  icon: resources/icon.png
+  target: [{ target: nsis, arch: [x64] }]
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+nsis:
+  artifactName: Neda-Setup-${version}.exe
+  # نصب برای همه‌ی کاربران؛ برای تنظیم فایروال لازم است
+  oneClick: false
+  perMachine: true
+  allowToChangeInstallationDirectory: false
+  include: build/installer.nsh
+  shortcutName: ندا
+  deleteAppDataOnUninstall: false

@@ -1,0 +1,226 @@
+// دو نسخه‌ی واقعی برنامه را کنار هم اجرا و مثل کاربر امتحان می‌کند.
+// اجرا: npm run build && npm run e2e
+import { execFileSync, spawn } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import WebSocket from 'ws'
+
+const electron = createRequire(import.meta.url)('electron')
+const root = mkdtempSync(join(tmpdir(), 'neda-e2e-'))
+const shots = process.argv[2] ?? join(root, 'shots')
+mkdirSync(shots, { recursive: true })
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const until = async (fn, what, ms = 12000) => {
+  const end = Date.now() + ms
+  for (;;) {
+    const v = await fn().catch(() => undefined)
+    if (v) return v
+    if (Date.now() > end) throw new Error(`timeout: ${what}`)
+    await sleep(60)
+  }
+}
+
+class Page {
+  static async open(port, hash) {
+    const t = await until(async () => {
+      const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json()
+      return list.find((x) => !hash || x.url.endsWith(hash))
+    }, `page ${hash}`)
+    const p = new Page()
+    p.ws = new WebSocket(t.webSocketDebuggerUrl)
+    p.n = 0
+    p.wait = new Map()
+    p.errors = []
+    p.ws.on('message', (m) => {
+      const d = JSON.parse(m)
+      if (d.id) p.wait.get(d.id)?.(d)
+      if (d.method === 'Runtime.exceptionThrown') p.errors.push(d.params.exceptionDetails.exception?.description)
+      if (d.method === 'Log.entryAdded' && d.params.entry.level === 'error') p.errors.push(d.params.entry.text)
+    })
+    await new Promise((r) => p.ws.once('open', r))
+    await p.cmd('Runtime.enable')
+    await p.cmd('Log.enable')
+    return p
+  }
+  cmd(method, params = {}) {
+    const id = ++this.n
+    this.ws.send(JSON.stringify({ id, method, params }))
+    return new Promise((ok, no) => {
+      const t = setTimeout(() => no(new Error(`no reply: ${method}`)), 4000)
+      this.wait.set(id, (d) => (clearTimeout(t), ok(d)))
+    })
+  }
+  async js(expression) {
+    const { result } = await this.cmd('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description)
+    return result.result.value
+  }
+  /** وضعیت واقعی پنجره‌ی اعلان از خود Electron؛ فقط برای اتصال به پردازه‌ی اصلی */
+  popup() {
+    return this.js(`(() => {
+      const w = process.mainModule.require('electron').BrowserWindow.getAllWindows().find((x) => x.getBounds().width < 500)
+      return { visible: w.isVisible(), focused: w.isFocused(), top: w.isAlwaysOnTop(), height: w.getBounds().height } })()`)
+  }
+  see(text) {
+    return until(() => this.js(`document.body.innerText.includes(${JSON.stringify(text)})`), `see "${text}"`)
+  }
+  click(text) {
+    return until(() => this.js(`(() => {
+      const els = [...document.querySelectorAll('button,[role=button],[role=tab],[role=option],[role=combobox],label')]
+      const name = (e) => (e.getAttribute('aria-label') ?? e.innerText).trim()
+      const el = els.find((e) => !e.disabled && name(e) === ${JSON.stringify(text)}) ?? els.find((e) => !e.disabled && name(e).includes(${JSON.stringify(text)}))
+      el?.click(); return !!el })()`), `click "${text}"`)
+  }
+  async type(label, text) {
+    await until(() => this.js(`(() => {
+      const l = [...document.querySelectorAll('label')].find((x) => x.innerText.includes(${JSON.stringify(label)}))
+      const i = l && document.getElementById(l.htmlFor); i?.focus(); i?.select(); return !!i })()`), `field "${label}"`)
+    await this.cmd('Input.insertText', { text })
+  }
+  async shot(name) {
+    await sleep(350)
+    const { result } = await this.cmd('Page.captureScreenshot', { format: 'png' })
+    writeFileSync(join(shots, `${name}.png`), Buffer.from(result.data, 'base64'))
+  }
+}
+
+const procs = []
+let opened = {}
+function launch(name, port) {
+  const p = spawn(electron, [`--inspect=127.0.0.1:${port + 100}`, '.', `--remote-debugging-port=${port}`], {
+    env: { ...process.env, NEDA_PROFILE: join(root, name), NEDA_PORT: '47990', NEDA_HOST: '127.0.0.1' },
+    stdio: ['ignore', 'ignore', 'pipe']
+  })
+  p.stderr.on('data', (d) => /Error|\[hub\]|\[config\]/.test(d) && console.error(name, String(d).slice(0, 400)))
+  procs.push(p)
+  return p
+}
+/** همان دکمه‌ی ضربدر پنجره */
+function closeWindow(pid) {
+  execFileSync('powershell', ['-NoProfile', '-Command', `[void](Get-Process -Id ${pid}).CloseMainWindow()`])
+}
+setTimeout(() => {
+  console.error('FAIL: took too long')
+  for (const p of procs) p.kill()
+  process.exit(1)
+}, 75_000)
+const step = (s) => console.log('ok', s)
+
+try {
+  launch('doctor', 9331)
+  launch('sec', 9332)
+  const [dr, drPop, sec, secPop] = await Promise.all([
+    Page.open(9331, '#main'), Page.open(9331, '#popup'), Page.open(9332, '#main'), Page.open(9332, '#popup')
+  ])
+  opened = { dr, drPop, sec, secPop }
+  const [drMain, secMain] = await Promise.all([Page.open(9431, ''), Page.open(9432, '')])
+  if ((await secMain.popup()).visible) throw new Error('popup visible too early')
+  await dr.see('ندا رو راه بندازیم')
+  await dr.shot('01-setup')
+  await dr.click('اولین سیستم اینجاست')
+  await dr.type('نام مجموعه', 'مطب دکتر احمدی')
+  await dr.type('نام کاربر', 'دکتر احمدی')
+  await dr.type('سمت', 'پزشک')
+  await dr.click('راه‌اندازی')
+  await dr.see('هنوز سیستمی وصل نشده')
+  step('hub setup')
+
+  await sec.click('وصل شدن به ندا')
+  await sec.see('مطب دکتر احمدی')
+  await sec.shot('02-join')
+  await sec.type('نام کاربر', 'خانم رضایی')
+  await sec.type('سمت', 'منشی')
+  await sec.click('وصل شو')
+  await sec.see('منتظر تأیید')
+  const code = await sec.js(`document.body.innerText.match(/\\d{6}/)[0]`)
+  await sec.shot('03-pending')
+  await dr.click('سیستم‌ها')
+  await dr.see(code)
+  await dr.shot('04-approve')
+  await dr.click('کد یکیه، تأیید')
+  await sec.see('همه‌چیز آماده‌ست')
+  step('discovery, matching code, approval')
+  await dr.shot('05-devices')
+
+  await dr.click('پیام‌ها')
+  await dr.click('ارسال بیا داخل')
+  await secPop.see('لطفاً بیا داخل')
+  const shown = await until(async () => { const w = await secMain.popup(); return w.visible && w }, 'popup visible')
+  if (shown.focused || !shown.top) throw new Error(`popup state: ${JSON.stringify(shown)}`)
+  await secPop.shot('06-popup-action')
+  await dr.see('روی صفحه‌ست')
+  await secPop.click('اومدم')
+  await dr.see('اومدم')
+  step('scenario 1 and 8: popup without focus, quick action')
+
+  await dr.type('چی می‌خوای بگی', 'چند نفر دیگه موندن؟')
+  await dr.click('پاسخ متنی')
+  await dr.click('ارسال')
+  await secPop.see('چند نفر دیگه موندن؟')
+  await secPop.type('جواب بنویس', 'سه نفر')
+  await secPop.shot('07-popup-reply')
+  // پنل دکتر بسته است، پس جواب باید خودش روی صفحه بیاید
+  closeWindow(procs[0].pid)
+  await until(() => dr.js(`document.visibilityState === 'hidden'`), 'main window hides')
+  await secPop.click('ارسال')
+  await drPop.see('سه نفر')
+  await until(async () => (await drMain.popup()).visible, 'notice visible')
+  await drPop.shot('08-doctor-notice')
+  step('scenario 2: free text, reply shown on doctor screen while app is closed')
+
+  await dr.js(`window.neda.openMain()`)
+  await dr.click('ارسال کمک فوری')
+  await secPop.see('فوری بیا')
+  await secPop.shot('09-popup-urgent')
+  await dr.shot('10-doctor-panel')
+  await secPop.click('دیدم، بدون جواب')
+  await until(async () => !(await secMain.popup()).visible, 'popup hides')
+  step('urgent alert, popup hides afterwards')
+
+  await dr.click('دکمه‌ی جدید')
+  await dr.type('اسم دکمه', 'چای')
+  await dr.type('متنی که گیرنده', 'لطفاً یه چای بیار')
+  await dr.shot('11-button-dialog')
+  await dr.click('ذخیره')
+  await dr.see('چای')
+  await dr.click('تنظیمات')
+  await dr.shot('12-settings')
+  step('custom button, settings')
+
+  procs[1].kill()
+  await dr.click('سیستم‌ها')
+  await dr.see('آفلاین')
+  await dr.click('پیام‌ها')
+  await dr.click('ارسال چای')
+  await dr.see('نرسید')
+  step('scenario 5: offline recipient reported')
+
+  launch('sec', 9333)
+  const again = await Page.open(9333, '#main')
+  await again.see('همه‌چیز آماده‌ست')
+  step('restart keeps pairing')
+
+  const errors = [dr, drPop, sec, secPop, again].flatMap((p) => p.errors)
+  if (errors.length) throw new Error(`renderer errors:\n${errors.join('\n')}`)
+  console.log('PASS', shots)
+} catch (e) {
+  console.error('FAIL', e.message)
+  process.exitCode = 1
+  for (const [n, p] of Object.entries(opened)) {
+    const s = await Promise.race([p.js("document.visibilityState + ' focus=' + document.hasFocus() + ' | ' + document.body.innerText.slice(0, 500)"), sleep(1500)]).catch(String)
+    console.error(`--- ${n}: ${s}`, p.errors)
+  }
+} finally {
+  for (const p of procs) p.kill()
+  await sleep(800)
+  for (const n of ['doctor', 'sec']) {
+    try {
+      rmSync(join(root, n), { recursive: true, force: true })
+    } catch {
+      // ویندوز گاهی چند لحظه فایل را نگه می‌دارد
+    }
+  }
+}
+process.exit()

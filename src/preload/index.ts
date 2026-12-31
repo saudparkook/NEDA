@@ -1,0 +1,25 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import type { NedaBridge } from '../shared/bridge'
+
+const listen = (channel: string) => (cb: (s: any) => void) => {
+  const fn = (_: unknown, s: any): void => cb(s)
+  ipcRenderer.on(channel, fn)
+  return () => void ipcRenderer.off(channel, fn)
+}
+
+const bridge: NedaBridge = {
+  getApp: () => ipcRenderer.invoke('app:get'),
+  onApp: listen('app'),
+  getPopup: () => ipcRenderer.invoke('popup:get'),
+  onPopup: listen('popup'),
+  call: (method, params) => ipcRenderer.invoke('call', method, params),
+  findHubs: () => ipcRenderer.invoke('hubs:find'),
+  setupHub: (p) => ipcRenderer.invoke('hub:setup', p),
+  joinHub: (p) => ipcRenderer.invoke('hub:join', p),
+  leave: () => ipcRenderer.invoke('leave'),
+  setAutoStart: (on) => ipcRenderer.invoke('autostart', on),
+  popupHeight: (px) => ipcRenderer.send('popup:height', px),
+  dismissNotice: (id) => ipcRenderer.send('notice:dismiss', id),
+  openMain: () => ipcRenderer.send('main:open')
+}
+contextBridge.exposeInMainWorld('neda', bridge)

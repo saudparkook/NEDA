@@ -1,0 +1,48 @@
+// قرارداد بین پنجره‌ها و بخش اصلی برنامه.
+import type { FoundHub, IncomingAlert, Method, Params, Snapshot } from './protocol'
+
+export type ConnState =
+  | { state: 'connecting' }
+  | { state: 'pending'; code: string }
+  | { state: 'online' }
+  | { state: 'denied'; reason: string }
+
+export interface AppState {
+  configured: boolean
+  isHub: boolean
+  /** خطای بالا آمدن سیستم مرکزی */
+  hubError?: string
+  conn: ConnState
+  snapshot?: Snapshot
+  addresses: string[]
+  autoStart: boolean
+  version: string
+}
+export interface Notice {
+  id: string
+  who: string
+  about: string
+  text: string
+  tone: 'ok' | 'info' | 'warn'
+}
+export interface PopupState {
+  incoming: IncomingAlert[]
+  notices: Notice[]
+}
+export type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string }
+
+export interface NedaBridge {
+  getApp(): Promise<AppState>
+  onApp(cb: (s: AppState) => void): () => void
+  getPopup(): Promise<PopupState>
+  onPopup(cb: (s: PopupState) => void): () => void
+  call<M extends Method>(method: M, params: Params<M>): Promise<Result>
+  findHubs(): Promise<FoundHub[]>
+  setupHub(p: { workspace: string; name: string; title: string }): Promise<Result>
+  joinHub(p: { host: string; port: number; name: string; title: string }): Promise<Result>
+  leave(): Promise<Result<boolean>>
+  setAutoStart(on: boolean): Promise<void>
+  popupHeight(px: number): void
+  dismissNotice(id: string): void
+  openMain(): void
+}
