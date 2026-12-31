@@ -13,7 +13,8 @@
     "test": "vitest run",
     "dist": "npm run build && electron-builder --win nsis --publish never",
     "icon": "electron scripts/make-icon.cjs",
-    "e2e": "node scripts/e2e.mjs"
+    "e2e": "node scripts/e2e.mjs",
+    "demo": "node scripts/demo.mjs"
   },
   "dependencies": {
     "selfsigned": "^5.5.0",

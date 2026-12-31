@@ -22,6 +22,8 @@ if (profile) app.setPath('userData', profile)
 const hubPort = (!app.isPackaged && Number(process.env.NEDA_PORT)) || DEFAULT_PORT
 const bindHost = (!app.isPackaged && process.env.NEDA_HOST) || undefined
 
+/** جای افقی پاپ‌آپ، ۰ تا ۱؛ فقط در نسخه‌ی نمایشی که چند نفر روی یک صفحه‌اند */
+const popupAt = app.isPackaged ? 0.5 : Number(process.env.NEDA_POPUP_AT ?? 0.5)
 const version = (!app.isPackaged && process.env.NEDA_VERSION) || app.getVersion()
 // installer.nsh فایل نصب را بعد از نصب اینجا کپی می‌کند
 const installerFile =
@@ -247,7 +249,7 @@ function placePopup(height: number): void {
     : screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
   const h = Math.min(Math.max(80, Math.ceil(height)), area.height - 48)
   popupWin.setBounds({
-    x: Math.round(area.x + (area.width - POPUP_WIDTH) / 2),
+    x: Math.round(area.x + (area.width - POPUP_WIDTH) * popupAt),
     y: area.y + 24,
     width: POPUP_WIDTH,
     height: h
