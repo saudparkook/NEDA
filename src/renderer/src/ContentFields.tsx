@@ -24,11 +24,11 @@ export const emptyContent: AlertContent = {
   timeoutSec: 60
 }
 
-export function Recipients({ devices, value, onChange }: { devices: DeviceView[]; value: string[]; onChange: (to: string[]) => void }) {
+export function Recipients({ devices, boss, value, onChange }: { devices: DeviceView[]; boss: boolean; value: string[]; onChange: (to: string[]) => void }) {
   const toggle = (id: string): void => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id])
   return (
     <Stack direction="row" role="group" aria-label="گیرنده‌ها" sx={{ gap: 1, flexWrap: 'wrap' }}>
-      <Chip label="همه" onClick={() => onChange([])} color={value.length ? 'default' : 'primary'} aria-pressed={!value.length} />
+      <Chip label={boss ? 'همه‌ی تیمم' : 'همه'} onClick={() => onChange([])} color={value.length ? 'default' : 'primary'} aria-pressed={!value.length} />
       {devices.map((d) => {
         const on = value.includes(d.id)
         return (

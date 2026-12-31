@@ -67,10 +67,11 @@ const content = (o: Partial<AlertContent> = {}): AlertContent => ({
 })
 
 let doctor: Peer
-const join = async (id: string, level: Level = 'staff'): Promise<Peer> => {
+const join = (id: string, level: Level = 'staff'): Promise<Peer> => join2(doctor, id, level)
+const join2 = async (by: Peer, id: string, level: Level): Promise<Peer> => {
   const p = new Peer(id).connect()
-  await until(() => !!doctor.state?.pending.some((x) => x.id === id), `${id} pending`)
-  await doctor.client.call('device.approve', { deviceId: id, level })
+  await until(() => !!by.state?.pending.some((x) => x.id === id), `${id} pending`)
+  await by.client.call('device.approve', { deviceId: id, level })
   await until(() => p.client.status.state === 'online', `${id} online`)
   return p
 }
@@ -185,12 +186,22 @@ test('سناریو ۶: پیام فوری در صف جلوتر است', async () 
   expect(s.incoming.map((x) => x.text)).toEqual(['فوری', '۱', '۲'])
 })
 
+test('پیام‌های یک میلی‌ثانیه هم به ترتیب ارسال در صف می‌مانند', async () => {
+  const s = await join('sec')
+  const texts = Array.from({ length: 12 }, (_, i) => String(i))
+  await Promise.all(texts.map((text) => doctor.client.call('alert.send', { to: ['sec'], content: content({ text }) })))
+  await until(() => s.incoming.length === 12)
+  expect(s.incoming.map((x) => x.text)).toEqual(texts)
+})
+
 test('سناریو ۷: کارمند فقط با اجازه‌ی همان مدیر پیام می‌دهد', async () => {
   const s = await join('sec')
   const d2 = await join('doctor2', 'manager')
   const send = (to: string) => s.client.call('alert.send', { to: [to], content: content() })
   await expect(send('doctor')).rejects.toThrow('اجازه')
   await d2.client.call('access.set', { deviceId: 'sec', access: { respond: 'none', initiate: true } })
+  await expect(send('doctor2')).rejects.toThrow('اجازه') // هنوز عضو تیمش نیست
+  await d2.client.call('team.set', { bossId: 'doctor2', staffId: 'sec', on: true })
   await expect(send('doctor')).rejects.toThrow('اجازه')
   await send('doctor2')
   await until(() => d2.incoming.length === 1)
@@ -201,6 +212,63 @@ test('سناریو ۷: کارمند فقط با اجازه‌ی همان مدی�
   await doctor.client.call('alert.send', { to: ['sec'], content: content({ kind: 'reply' }) })
   await until(() => s.incoming.length === 2)
   expect(s.incoming[1].kind).toBe('reply')
+})
+
+test('تیم‌ها: هر پزشک فقط به کارمندهای خودش پیام می‌دهد و منشی می‌تواند مشترک باشد', async () => {
+  const d2 = await join('doctor2', 'manager')
+  const a = await join('a')
+  // کسی که قبول می‌کند، کارمند را به تیم خودش می‌آورد
+  const b = new Peer('b').connect()
+  await until(() => d2.state!.pending.length === 1)
+  await d2.client.call('device.approve', { deviceId: 'b', level: 'staff' })
+  await until(() => b.client.status.state === 'online')
+  const everyone = (p: Peer, text: string) => p.client.call('alert.send', { to: [], content: content({ text }) })
+  await everyone(doctor, 'از یک')
+  await everyone(d2, 'از دو')
+  await until(() => a.incoming.length === 1 && b.incoming.length === 1)
+  expect([a.incoming[0].text, b.incoming[0].text]).toEqual(['از یک', 'از دو'])
+  await expect(d2.client.call('alert.send', { to: ['a'], content: content() })).rejects.toThrow('اجازه')
+  await expect(d2.client.call('chat.send', { to: 'a', text: 'سلام' })).rejects.toThrow('اجازه')
+  // پزشک‌ها مستقیم به هم پیام می‌دهند، ولی «همه» شامل پزشک دیگر نیست
+  expect(doctor.incoming).toEqual([])
+  await d2.client.call('alert.send', { to: ['doctor'], content: content() })
+  await until(() => doctor.incoming.length === 1)
+  // منشی مشترک
+  await expect(d2.client.call('team.set', { bossId: 'doctor', staffId: 'b', on: true })).rejects.toThrow('مدیر اصلی')
+  await expect(a.client.call('team.set', { bossId: 'a', staffId: 'a', on: true })).rejects.toThrow('فقط کارمند')
+  await doctor.client.call('team.set', { bossId: 'doctor2', staffId: 'a', on: true })
+  await until(() => a.state!.self.bosses.length === 2)
+  await everyone(d2, 'هر دو')
+  await until(() => a.incoming.length === 2 && b.incoming.length === 2)
+  // بیرون رفتن از تیم
+  await d2.client.call('team.set', { bossId: 'doctor2', staffId: 'a', on: false })
+  await expect(d2.client.call('alert.send', { to: ['a'], content: content() })).rejects.toThrow('اجازه')
+})
+
+test('تیم‌ها: منشیِ سیستم مرکزی که کارمند شود، خودش و تیمش به پزشک می‌رسند', async () => {
+  // doctor اینجا نقش منشی‌ای را دارد که اول مدیر اصلی بوده
+  await join('helper')
+  const dr = await join('dr', 'owner')
+  expect(dr.state!.devices.find((d) => d.id === 'helper')!.bosses).toEqual(['doctor'])
+  await dr.client.call('device.update', { deviceId: 'doctor', name: 'منشی', title: 'منشی', level: 'staff' })
+  await until(() => dr.state!.devices.every((d) => d.bosses.includes('dr')))
+  // حذف پزشک هم کارمندش را بی‌تیم نمی‌گذارد
+  const d2 = await join2(dr, 'd2', 'manager')
+  await dr.client.call('team.set', { bossId: 'd2', staffId: 'helper', on: true })
+  await dr.client.call('team.set', { bossId: 'dr', staffId: 'helper', on: false })
+  await until(() => d2.state!.devices.find((d) => d.id === 'helper')!.bosses.join() === 'd2')
+  await dr.client.call('device.remove', { deviceId: 'd2' })
+  await until(() => dr.state!.devices.find((d) => d.id === 'helper')!.bosses.join() === 'dr')
+})
+
+test('ارتقا از نسخه‌ی بدون تیم: کارمندها برای همه‌ی مدیرها می‌مانند', () => {
+  const dev = (id: string, level: Level) => ({ id, tokenHash: 'x', name: id, title: 'x', level })
+  const old: HubData = {
+    hubId: 'h', name: 'م', staffToStaff: false, access: {}, buttons: {},
+    devices: [dev('o', 'owner'), dev('m', 'manager'), dev('s1', 'staff'), dev('s2', 'staff')]
+  }
+  new Hub({ data: old, ...cert, port: 0, save: () => {}, files, store, version: '1.1.0' })
+  expect(old.teams).toEqual({ o: ['s1', 's2'], m: ['s1', 's2'] })
 })
 
 test('ارتباط کارمندها با هم با اجازه‌ی مدیر اصلی است', async () => {

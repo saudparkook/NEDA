@@ -187,7 +187,7 @@ function RequestCard({ p }: { p: PendingView }) {
     <Box role="alertdialog" aria-label={`درخواست وصل شدن ${p.name}`} sx={{ p: 3, borderTop: '1px solid', borderColor: 'divider' }}>
       <Typography sx={{ fontSize: 26, fontWeight: 700, overflowWrap: 'anywhere' }}>{p.name} می‌خواد وصل بشه</Typography>
       <Typography sx={{ color: 'text.secondary', mb: 2 }}>
-        {p.title}، شناسه <span dir="ltr">{p.code}</span>. فقط اگه می‌شناسیش قبول کن.
+        {p.title}، شناسه <span dir="ltr">{p.code}</span>. اگه می‌شناسیش قبول کن تا عضو تیمت بشه.
       </Typography>
       <Stack direction="row" sx={{ gap: 1, '& .MuiButton-root': big }}>
         <Button variant="contained" disabled={!ready} sx={{ flex: 1 }} onClick={() => void call('device.approve', { deviceId: p.id, level: 'staff' })}>

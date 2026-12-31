@@ -34,7 +34,7 @@ process.on('SIGTERM', () => void end())
 try {
   for (const p of people) {
     const child = spawn(electron, [`--inspect=127.0.0.1:${p.port + 100}`, '.', `--remote-debugging-port=${p.port}`], {
-      env: { ...process.env, NEDA_PROFILE: join(root, p.id), NEDA_PORT: '47991', NEDA_HOST: '127.0.0.1', NEDA_POPUP_AT: String(p.at) },
+      env: { ...process.env, NEDA_PROFILE: join(root, p.id), NEDA_PORT: '47991', NEDA_UDP: '47897', NEDA_HOST: '127.0.0.1', NEDA_POPUP_AT: String(p.at) },
       stdio: 'ignore'
     })
     procs.push(child)

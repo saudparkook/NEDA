@@ -18,7 +18,7 @@ const setup = join(root, 'fake-setup.exe')
 writeFileSync(setup, Buffer.alloc(20_000_000, 1))
 function launch(name, port, extra = {}, args = []) {
   const p = spawn(electron, [`--inspect=127.0.0.1:${port + 100}`, '--use-fake-device-for-media-stream', '.', `--remote-debugging-port=${port}`, ...args], {
-    env: { ...process.env, NEDA_PROFILE: join(root, name), NEDA_PORT: '47990', NEDA_HOST: '127.0.0.1', ...extra },
+    env: { ...process.env, NEDA_PROFILE: join(root, name), NEDA_PORT: '47990', NEDA_UDP: '47896', NEDA_HOST: '127.0.0.1', ...extra },
     stdio: ['ignore', 'ignore', 'pipe']
   })
   p.stderr.on('data', (d) => /Error|\[hub\]|\[config\]/.test(d) && console.error(name, String(d).slice(0, 400)))
@@ -33,7 +33,7 @@ setTimeout(() => {
   console.error('FAIL: took too long')
   for (const p of procs) p.kill()
   process.exit(1)
-}, 125_000)
+}, 150_000)
 const step = (s) => console.log('ok', s)
 
 try {
@@ -190,6 +190,37 @@ try {
   await dr.shot(shots, '19-history')
   step('phase 3: private message, history')
 
+  // پزشک دوم: تا کارمندی در تیمش نباشد به کسی پیام نمی‌رسد
+  const proc2 = launch('dr2', 9336)
+  const [two, twoPop] = await Promise.all([Page.open(9336, '#main'), Page.open(9336, '#popup')])
+  await two.click('وصل شدن به ندا')
+  await two.see('مطب دکتر احمدی')
+  await two.type('نام کاربر', 'دکتر نوری')
+  await two.type('سمت', 'پزشک')
+  await two.click('وصل شو')
+  await until(() => dr.js(`window.neda.getApp().then(async (a) => { const p = a.snapshot.pending[0]; return !!p && (await window.neda.call('device.approve', { deviceId: p.id, level: 'manager' })).ok })`), 'approve second doctor')
+  await two.see('هنوز کارمندی توی تیمت نیست')
+  await two.click('ارسال نفر بعدی')
+  await two.see('گیرنده‌ای برای این پیام وجود نداره')
+  await two.click('سیستم‌ها')
+  await two.see('عضو تیم')
+  await two.click('خودم')
+  await two.see('جواب دادن به پیام‌های من')
+  await two.shot(shots, '22-team-second-doctor')
+  await dr.click('سیستم‌ها')
+  await dr.see('دکتر نوری')
+  await dr.shot(shots, '23-team-owner')
+  await two.click('پیام‌ها')
+  await two.click('ارسال نفر بعدی')
+  await secPop.see('دکتر نوری')
+  await secPop.shot(shots, '24-shared-secretary')
+  await secPop.click('چشم')
+  await two.see('چشم')
+  if (await drPop.js(`document.body.innerText.includes('نفر بعدی')`)) throw new Error('alert reached the other doctor')
+  if (two.errors.length || twoPop.errors.length) throw new Error([...two.errors, ...twoPop.errors].join())
+  proc2.kill()
+  step('teams: second doctor, own team only, shared secretary')
+
   // پورت: اول یکی که گرفته شده، بعد یکی آزاد؛ منشی باید خودش پیدایش کند
   const taken = createServer().listen(47993, '127.0.0.1')
   await dr.click('تنظیمات')
@@ -255,7 +286,7 @@ try {
 } finally {
   for (const p of procs) p.kill()
   await sleep(800)
-  for (const n of ['doctor', 'sec', 'fake-setup.exe']) {
+  for (const n of ['doctor', 'sec', 'dr2', 'fake-setup.exe']) {
     try {
       rmSync(join(root, n), { recursive: true, force: true })
     } catch {

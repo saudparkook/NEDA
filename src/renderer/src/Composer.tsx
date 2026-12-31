@@ -2,7 +2,7 @@
 import SendIcon from '@mui/icons-material/Send'
 import { Button, Collapse, FormControlLabel, Stack, Switch, TextField, Typography } from '@mui/material'
 import { useState } from 'react'
-import type { AlertContent, Snapshot } from '../../shared/protocol'
+import { isBoss, type AlertContent, type Snapshot } from '../../shared/protocol'
 import { ColorPicker, KindPicker, MoreFields, Recipients, emptyContent, knownSound } from './ContentFields'
 import { useCall, useToast } from './toast'
 import { VoiceRecorder, voiceParams, type Recording } from './Voice'
@@ -77,7 +77,7 @@ export function Composer({ s, onSent }: { s: Snapshot; onSent?: () => void }) {
         }}
         slotProps={{ htmlInput: { maxLength: 500 } }}
       />
-      <Recipients devices={targets} value={to} onChange={(v) => set((x) => ({ ...x, to: v }))} />
+      <Recipients boss={isBoss(s.self.level)} devices={targets} value={to} onChange={(v) => set((x) => ({ ...x, to: v }))} />
       {lost && <Typography color="error">گیرنده‌ی قبلی دیگه در دسترس نیست. یکی رو انتخاب کن.</Typography>}
       <Stack direction="row" sx={{ gap: 2, flexWrap: 'wrap', alignItems: 'center' }}>
         <KindPicker value={content.kind} onChange={(kind) => patch({ kind })} />

@@ -1,23 +1,26 @@
 import AddIcon from '@mui/icons-material/Add'
 import EditIcon from '@mui/icons-material/EditOutlined'
-import { Box, Button, ButtonBase, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack, Switch, TextField, Typography } from '@mui/material'
+import { Alert, Box, Button, ButtonBase, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack, Switch, TextField, Typography } from '@mui/material'
 import { useState } from 'react'
-import type { AlertButton, RecipientView, SentAlert, Snapshot } from '../../shared/protocol'
+import { isBoss, type AlertButton, type RecipientView, type SentAlert, type Snapshot } from '../../shared/protocol'
 import { Composer } from './Composer'
 import { ColorPicker, KindPicker, MoreFields, Recipients, emptyContent } from './ContentFields'
 import { colorInfo } from './theme'
-import { useCall } from './toast'
+import { useCall, useToast } from './toast'
 
 export function Messages({ s }: { s: Snapshot }) {
   const targets = s.devices.filter((d) => d.canSend)
+  const noTeam = isBoss(s.self.level) && !s.devices.some((d) => d.bosses.includes(s.self.id))
   if (!targets.length) {
     const alone = s.devices.length === 0
     return (
       <Box sx={{ textAlign: 'center', py: 10 }}>
-        <Typography variant="h5">{alone ? 'هنوز سیستمی وصل نشده' : 'همه‌چیز آماده‌ست'}</Typography>
+        <Typography variant="h5">{alone ? 'هنوز سیستمی وصل نشده' : noTeam ? 'هنوز کسی توی تیمت نیست' : 'همه‌چیز آماده‌ست'}</Typography>
         <Typography sx={{ color: 'text.secondary', mt: 1 }}>
           {alone
             ? 'ندا رو روی سیستم بعدی نصب کن و «وصل شدن به ندا» رو بزن.'
+            : noTeam
+            ? 'از بخش «سیستم‌ها» کارمندهات رو به تیمت اضافه کن.'
             : 'می‌تونی این پنجره رو ببندی؛ پیام که بیاد خودش روی صفحه نشون داده می‌شه.'}
         </Typography>
       </Box>
@@ -26,6 +29,7 @@ export function Messages({ s }: { s: Snapshot }) {
   return (
     <Box sx={{ display: 'grid', gap: 3, gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1.6fr) minmax(0, 1fr)' } }}>
       <Stack sx={{ gap: 3 }}>
+        {noTeam && <Alert severity="info">هنوز کارمندی توی تیمت نیست. از بخش «سیستم‌ها» اضافه‌شون کن.</Alert>}
         <Buttons s={s} />
         <section>
           <Typography variant="h6" component="h2" sx={{ mb: 1.5 }}>
@@ -53,7 +57,7 @@ function Buttons({ s }: { s: Snapshot }) {
     setBusy(undefined)
   }
   const names = (b: AlertButton): string =>
-    b.to.length ? b.to.map((id) => s.devices.find((d) => d.id === id)?.name ?? 'حذف‌شده').join('، ') : 'همه'
+    b.to.length ? b.to.map((id) => s.devices.find((d) => d.id === id)?.name ?? 'حذف‌شده').join('، ') : isBoss(s.self.level) ? 'همه‌ی تیمم' : 'همه'
 
   return (
     <section>
@@ -102,11 +106,17 @@ function Buttons({ s }: { s: Snapshot }) {
 
 function ButtonDialog({ s, initial, exists, onClose }: { s: Snapshot; initial: AlertButton; exists: boolean; onClose: () => void }) {
   const call = useCall()
+  const toast = useToast()
   const [b, setB] = useState(initial)
   const patch = (p: Partial<AlertButton>): void => setB((x) => ({ ...x, ...p }))
   const save = async (): Promise<void> => {
-    // گیرنده‌ی حذف‌شده نباید دکمه را از کار بیندازد
-    const to = b.to.filter((id) => s.devices.some((d) => d.id === id))
+    // گیرنده‌ای که دیگر در دسترس نیست نباید دکمه را از کار بیندازد،
+    // ولی خالی شدن فهرست هم نباید بی‌خبر به «همه» تبدیل شود.
+    const to = b.to.filter((id) => s.devices.some((d) => d.id === id && d.canSend))
+    if (b.to.length && !to.length) {
+      setB({ ...b, to: [] })
+      return toast('گیرنده‌ی این دکمه دیگه در دسترس نیست و روی همه رفت. اگه درسته دوباره ذخیره کن.', 'error')
+    }
     if (await call('button.save', { ...b, to }, 'ذخیره شد')) onClose()
   }
   return (
@@ -116,7 +126,7 @@ function ButtonDialog({ s, initial, exists, onClose }: { s: Snapshot; initial: A
         <Stack sx={{ gap: 2.5, pt: 1 }}>
           <TextField autoFocus required label="اسم دکمه" value={b.title} onChange={(e) => patch({ title: e.target.value })} slotProps={{ htmlInput: { maxLength: 40 } }} />
           <TextField required multiline label="متنی که گیرنده می‌بینه" value={b.text} onChange={(e) => patch({ text: e.target.value })} slotProps={{ htmlInput: { maxLength: 500 } }} />
-          <Recipients devices={s.devices.filter((d) => d.canSend)} value={b.to} onChange={(to) => patch({ to })} />
+          <Recipients boss={isBoss(s.self.level)} devices={s.devices.filter((d) => d.canSend)} value={b.to} onChange={(to) => patch({ to })} />
           <Stack direction="row" sx={{ gap: 2, flexWrap: 'wrap', alignItems: 'center' }}>
             <KindPicker value={b.kind} onChange={(kind) => patch({ kind })} />
             <ColorPicker value={b.color} onChange={(color) => patch({ color })} />

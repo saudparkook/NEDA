@@ -21,6 +21,7 @@ import { downloadUpdate, isNewer, readInstaller } from './update'
 const profile = !app.isPackaged && process.env.NEDA_PROFILE
 if (profile) app.setPath('userData', profile)
 const hubPort = (!app.isPackaged && Number(process.env.NEDA_PORT)) || DEFAULT_PORT
+const udpPort = (!app.isPackaged && Number(process.env.NEDA_UDP)) || DISCOVERY_PORT
 const bindHost = (!app.isPackaged && process.env.NEDA_HOST) || undefined
 
 /** جای افقی پاپ‌آپ، ۰ تا ۱؛ فقط در نسخه‌ی نمایشی که چند نفر روی یک صفحه‌اند */
@@ -357,7 +358,7 @@ async function startNetwork(): Promise<void> {
       hubError = undefined
       const h = hub
       void readInstaller(installerFile).then((f) => f && h.setInstaller(f))
-      responder = startResponder(() => ({ ...h.info, port: h.port }), undefined, bindHost)
+      responder = startResponder(() => ({ ...h.info, port: h.port }), udpPort, bindHost)
     } catch (e) {
       hub = undefined
       const code = (e as NodeJS.ErrnoException).code
@@ -370,7 +371,7 @@ async function startNetwork(): Promise<void> {
   }
   const relocate = async (): Promise<{ host: string; port: number } | undefined> => {
     if (c.hub || !c.hubId) return undefined
-    const found = (await findHubs()).find((h) => h.hubId === c.hubId)
+    const found = (await findHubs(undefined, udpPort)).find((h) => h.hubId === c.hubId)
     if (found) {
       c.address = { ...c.address, host: found.host, port: found.port }
       persist()
@@ -538,7 +539,7 @@ const fail = (error: string): Result<never> => ({ ok: false, error })
 function registerIpc(): void {
   ipcMain.handle('app:get', () => appState())
   ipcMain.handle('popup:get', () => popupState())
-  ipcMain.handle('hubs:find', () => findHubs())
+  ipcMain.handle('hubs:find', () => findHubs(undefined, udpPort))
   ipcMain.handle('call', async (_, method: Method, params: unknown): Promise<Result> => {
     if (!Object.hasOwn(methods, method)) return fail('درخواست نامعتبر')
     if (!client) return fail('ارتباط با سیستم مرکزی قطعه.')

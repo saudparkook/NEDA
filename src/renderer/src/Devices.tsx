@@ -1,3 +1,5 @@
+import AddIcon from '@mui/icons-material/Add'
+import CheckIcon from '@mui/icons-material/Check'
 import { Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material'
 import { useState } from 'react'
 import { DEFAULT_ACCESS, LEVELS, isBoss, type DeviceView, type Level, type PendingView, type RespondLevel, type Snapshot } from '../../shared/protocol'
@@ -34,7 +36,8 @@ export function Devices({ s, boss }: { s: Snapshot; boss: boolean }) {
             <Chip label={levelNames[d.level]} variant="outlined" />
             {owner && <Button onClick={() => setEditing(d)}>ویرایش</Button>}
           </Stack>
-          {boss && !isBoss(d.level) && <AccessRow d={d} s={s} />}
+          {!isBoss(d.level) && <TeamRow d={d} s={s} />}
+          {boss && d.bosses.includes(s.self.id) && <AccessRow d={d} s={s} />}
         </Card>
       ))}
       {editing && <EditDialog d={editing} self={editing.id === s.self.id} onClose={() => setEditing(undefined)} />}
@@ -51,7 +54,7 @@ function PendingCard({ p, owner }: { p: PendingView; owner: boolean }) {
         {p.name} می‌خواد وصل بشه
       </Typography>
       <Typography sx={{ color: 'text.secondary' }}>
-        {p.title}، شناسه <span dir="ltr">{p.code}</span>. فقط اگه می‌شناسیش قبول کن.
+        {p.title}، شناسه <span dir="ltr">{p.code}</span>. فقط اگه می‌شناسیش قبول کن. کارمند عضو تیم خودت می‌شه.
       </Typography>
       <Stack direction="row" sx={{ gap: 1, mt: 1.5, flexWrap: 'wrap' }}>
         <TextField select size="small" label="سطح" value={level} onChange={(e) => setLevel(e.target.value as Level)} sx={{ minWidth: 170 }}>
@@ -69,6 +72,40 @@ function PendingCard({ p, owner }: { p: PendingView; owner: boolean }) {
         </Button>
       </Stack>
     </Card>
+  )
+}
+
+/** هر مدیر عضویت در تیم خودش را عوض می‌کند و مدیر اصلی همه را */
+function TeamRow({ d, s }: { d: DeviceView; s: Snapshot }) {
+  const call = useCall()
+  const bosses = [s.self, ...s.devices].filter((b) => isBoss(b.level))
+  const editable = (id: string): boolean => s.self.level === 'owner' || (isBoss(s.self.level) && id === s.self.id)
+  const shown = bosses.filter((b) => editable(b.id) || d.bosses.includes(b.id))
+  return (
+    <Stack direction="row" role="group" aria-label={`تیم‌های ${d.name}`} sx={{ gap: 1, mt: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
+      <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+        عضو تیم:
+      </Typography>
+      {shown.map((b) => {
+        const on = d.bosses.includes(b.id)
+        return (
+          <Chip
+            key={b.id}
+            icon={on ? <CheckIcon /> : <AddIcon />}
+            label={b.id === s.self.id ? 'خودم' : b.name}
+            color={on ? 'primary' : 'default'}
+            variant={on ? 'filled' : 'outlined'}
+            aria-pressed={on}
+            onClick={editable(b.id) ? () => void call('team.set', { bossId: b.id, staffId: d.id, on: !on }) : undefined}
+          />
+        )
+      })}
+      {!d.bosses.length && (
+        <Typography variant="body2" color="error">
+          عضو هیچ تیمی نیست و پیامی نمی‌گیره.
+        </Typography>
+      )}
+    </Stack>
   )
 }
 

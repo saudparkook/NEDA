@@ -1,7 +1,7 @@
 // شکل همه‌ی پیام‌هایی که بین سیستم مرکزی و بقیه رد و بدل می‌شود.
 import { z } from 'zod'
 
-export const PROTOCOL_VERSION = 3
+export const PROTOCOL_VERSION = 4
 export const DEFAULT_PORT = 47810
 export const DISCOVERY_PORT = 47811
 
@@ -70,7 +70,7 @@ const recipients = z.array(id).max(100)
 export const buttonSchema = alertContentSchema.omit({ voice: true }).extend({
   id,
   title: label,
-  /** خالی یعنی همه‌ی کسانی که فرستنده اجازه‌ی پیام دادن به آن‌ها را دارد */
+  /** خالی یعنی همه: برای مدیر تیم خودش، برای کارمند هر کس که اجازه‌ی پیام دادن به او را دارد */
   to: recipients
 })
 export type AlertButton = z.infer<typeof buttonSchema>
@@ -110,6 +110,8 @@ export const methods = {
   'sound.delete': z.object({ id }),
   'button.save': buttonSchema,
   'button.delete': z.object({ id }),
+  /** عضویت یک کارمند در تیم یک مدیر/پزشک */
+  'team.set': z.object({ bossId: id, staffId: id, on: z.boolean() }),
   'access.set': z.object({ deviceId: id, access: accessSchema }),
   'device.approve': z.object({ deviceId: id, level: z.enum(LEVELS) }),
   'device.remove': z.object({ deviceId: id }),
@@ -146,6 +148,8 @@ export interface DeviceView {
   /** آیا من اجازه دارم به این سیستم پیام بدهم */
   canSend: boolean
   canChat: boolean
+  /** کارمند عضو تیم کدام مدیرهاست */
+  bosses: string[]
   /** مزاحم نشو: پیام‌های غیرفوری منتظر می‌مانند */
   dnd: boolean
 }

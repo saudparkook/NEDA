@@ -53,6 +53,8 @@ export interface HubData {
   buttons: Record<string, AlertButton[]>
   sounds?: StoredSound[]
   retentionDays?: RetentionDays
+  /** managerId -> staffIds */
+  teams?: Record<string, string[]>
 }
 export interface StoredSound {
   id: string
@@ -146,6 +148,13 @@ export class Hub {
     this.opts = opts
     this.data = opts.data
     for (const d of this.data.devices) this.seedButtons(d)
+    // نسخه‌های قبل از 1.1 تیم نداشتند و هر کارمند برای همه‌ی مدیرها بود؛ همان می‌ماند
+    if (!this.data.teams) {
+      const staff = this.data.devices.filter((d) => !isBoss(d.level)).map((d) => d.id)
+      this.data.teams = Object.fromEntries(
+        this.data.devices.filter((d) => isBoss(d.level)).map((d) => [d.id, [...staff]])
+      )
+    }
   }
 
   get port(): number {
@@ -345,10 +354,28 @@ export class Hub {
     return this.data.access[managerId]?.[staffId] ?? DEFAULT_ACCESS
   }
 
+  private inTeam(bossId: string, staffId: string): boolean {
+    return !!this.data.teams![bossId]?.includes(staffId)
+  }
+
+  private joinTeam(bossId: string, staffId: string): void {
+    if (!this.inTeam(bossId, staffId)) (this.data.teams![bossId] ??= []).push(staffId)
+  }
+
+  /** تیم مدیری که رفته را می‌بندد؛ کارمندی که دیگر تیمی ندارد به تیم جانشین می‌رود */
+  private dissolveTeam(bossId: string, heirId: string): void {
+    const teams = this.data.teams!
+    const members = teams[bossId] ?? []
+    delete teams[bossId]
+    for (const id of members) {
+      if (!Object.values(teams).some((t) => t.includes(id))) this.joinTeam(heirId, id)
+    }
+  }
+
   private canSend(from: HubDevice, to: HubDevice): boolean {
     if (from.id === to.id) return false
-    if (isBoss(from.level)) return true
-    if (isBoss(to.level)) return this.accessOf(to.id, from.id).initiate
+    if (isBoss(from.level)) return isBoss(to.level) || this.inTeam(from.id, to.id)
+    if (isBoss(to.level)) return this.inTeam(to.id, from.id) && this.accessOf(to.id, from.id).initiate
     return this.data.staffToStaff
   }
 
@@ -358,6 +385,7 @@ export class Hub {
     return (
       !isBoss(from.level) &&
       isBoss(to.level) &&
+      this.inTeam(to.id, from.id) &&
       this.accessOf(to.id, from.id).respond === 'reply' &&
       this.opts.store.hasChatFrom(to.id, from.id)
     )
@@ -411,6 +439,8 @@ export class Hub {
         return this.saveButton(me, p)
       case 'button.delete':
         return this.deleteButton(me, p)
+      case 'team.set':
+        return this.setTeam(me, p)
       case 'access.set':
         return this.setAccess(me, p)
       case 'device.approve':
@@ -499,7 +529,7 @@ export class Hub {
           if (!this.canSend(me, d)) throw new UserError(`اجازه‌ی پیام دادن به «${d.name}» رو نداری.`)
           return d
         })
-      : this.data.devices.filter((d) => this.canSend(me, d))
+      : this.data.devices.filter((d) => this.canSend(me, d) && !(isBoss(me.level) && isBoss(d.level)))
     if (!targets.length) throw new UserError('گیرنده‌ای برای این پیام وجود نداره.')
     const voice = p.content.voice && this.voices.get(p.content.voice.audioId)
     if (p.content.voice && (!voice || voice.by !== me.id || voice.alertId)) {
@@ -676,6 +706,17 @@ export class Hub {
     this.pushState(me.id)
   }
 
+  private setTeam(me: HubDevice, p: Params<'team.set'>): void {
+    if (p.bossId !== me.id) this.requireOwner(me)
+    if (!isBoss(this.device(p.bossId).level) || isBoss(this.device(p.staffId).level)) {
+      throw new UserError('فقط کارمند می‌تونه عضو تیم یک مدیر بشه.')
+    }
+    if (p.on) this.joinTeam(p.bossId, p.staffId)
+    else this.data.teams![p.bossId] = (this.data.teams![p.bossId] ?? []).filter((x) => x !== p.staffId)
+    this.persist()
+    this.broadcast()
+  }
+
   private setAccess(me: HubDevice, p: Params<'access.set'>): void {
     if (!isBoss(me.level)) throw new UserError('فقط مدیر می‌تونه دسترسی تعیین کنه.')
     this.device(p.deviceId)
@@ -694,6 +735,8 @@ export class Hub {
     this.pending.delete(p.deviceId)
     const device = { ...item.device, level: p.level }
     this.data.devices.push(device)
+    // هر کس قبولش کند، کارمند عضو تیم خودش می‌شود
+    if (!isBoss(p.level)) this.joinTeam(me.id, device.id)
     this.seedButtons(device)
     this.persist()
     this.attach(item.ws, device)
@@ -710,6 +753,10 @@ export class Hub {
     const d = this.device(p.deviceId)
     if (d.level === 'owner') this.requireOtherOwner(d.id)
     this.data.devices = this.data.devices.filter((x) => x.id !== d.id)
+    for (const [boss, team] of Object.entries(this.data.teams!)) {
+      this.data.teams![boss] = team.filter((x) => x !== d.id)
+    }
+    if (isBoss(d.level)) this.dissolveTeam(d.id, this.heir(me, d))
     delete this.data.buttons[d.id]
     delete this.data.access[d.id]
     for (const m of Object.values(this.data.access)) delete m[d.id]
@@ -725,10 +772,21 @@ export class Hub {
     this.requireOwner(me)
     const d = this.device(p.deviceId)
     if (d.level === 'owner' && p.level !== 'owner') this.requireOtherOwner(d.id)
+    const was = d.level
     d.name = p.name
     d.title = p.title
     d.level = p.level
     this.seedButtons(d)
+    if (isBoss(was) && !isBoss(d.level)) {
+      const heir = this.heir(me, d)
+      this.dissolveTeam(d.id, heir)
+      this.joinTeam(heir, d.id)
+    }
+    if (!isBoss(was) && isBoss(d.level)) {
+      for (const [boss, team] of Object.entries(this.data.teams!)) {
+        this.data.teams![boss] = team.filter((x) => x !== d.id)
+      }
+    }
     if (!isBoss(d.level)) this.dnd.delete(d.id)
     this.persist()
     this.broadcast()
@@ -754,6 +812,11 @@ export class Hub {
     if (!d) throw new UserError('این سیستم دیگه وجود نداره.')
     return d
   }
+  /** کسی که تیم مدیر رفته به او می‌رسد: انجام‌دهنده‌ی کار، یا اگر خودش رفته، مدیر اصلی دیگر */
+  private heir(me: HubDevice, gone: HubDevice): string {
+    if (me.id !== gone.id) return me.id
+    return this.data.devices.find((x) => x.id !== gone.id && x.level === 'owner')!.id
+  }
   private requireOwner(me: HubDevice): void {
     if (me.level !== 'owner') throw new UserError('فقط مدیر اصلی این اجازه رو داره.')
   }
@@ -777,6 +840,7 @@ export class Hub {
       online: this.online.has(d.id),
       canSend: this.canSend(me, d),
       canChat: d.id !== me.id && this.canChat(me, d),
+      bosses: isBoss(d.level) ? [] : Object.keys(this.data.teams!).filter((b) => this.inTeam(b, d.id)),
       dnd: this.dnd.has(d.id)
     }
   }
@@ -821,7 +885,8 @@ export class Hub {
     const ws = this.online.get(deviceId)
     if (!ws) return
     const open: IncomingAlert[] = []
-    for (const a of this.alerts) {
+    // از قدیمی به جدید، تا پیام‌های یک میلی‌ثانیه هم به ترتیب رسیدن بمانند
+    for (const a of this.alerts.toReversed()) {
       if (!a.recipients.some((r) => r.deviceId === deviceId && isOpen(r))) continue
       if (this.dnd.has(deviceId) && !a.content.urgent) continue
       const from = this.data.devices.find((d) => d.id === a.from)
