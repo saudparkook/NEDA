@@ -7,3 +7,21 @@
 - ابزار: Electron، TypeScript، React، Material UI
 - سیستم‌عامل: ویندوز ۱۰ به بالا
 - فازها و سناریوها: [docs/ROADMAP.md](docs/ROADMAP.md)
+
+## دستورها
+
+| دستور | کار |
+|---|---|
+| `npm install` و بعد `node node_modules/electron/install.js` | آماده کردن پروژه |
+| `npm run dev` | اجرا برای توسعه |
+| `npm test` | تست سیستم مرکزی و دسترسی‌ها |
+| `npm run build` و بعد `npm run e2e` | امتحان دو نسخه‌ی واقعی کنار هم |
+| `npm run dist` | ساخت فایل نصب در پوشه‌ی `release` |
+
+## ساختار
+
+- `src/shared`: شکل پیام‌ها، مشترک بین همه‌ی بخش‌ها
+- `src/main/hub.ts`: سیستم مرکزی و همه‌ی بررسی‌های دسترسی
+- `src/main/client.ts`: اتصال به سیستم مرکزی
+- `src/main/index.ts`: پنجره‌ها، آیکون کنار ساعت و شروع برنامه
+- `src/renderer`: صفحه‌ها و پنجره‌ی اعلان
