@@ -4,6 +4,7 @@ import type { TLSSocket } from 'node:tls'
 import WebSocket from 'ws'
 import {
   PROTOCOL_VERSION,
+  type ChatMessage,
   type IncomingAlert,
   type Method,
   type Params,
@@ -34,6 +35,7 @@ interface Events {
   status: [Status]
   state: [Snapshot]
   incoming: [IncomingAlert[]]
+  chat: [ChatMessage]
   pinned: [string]
 }
 
@@ -148,6 +150,8 @@ export class HubClient extends EventEmitter<Events> {
           return void this.emit('state', msg.state)
         case 'incoming':
           return void this.emit('incoming', msg.alerts)
+        case 'chat':
+          return void this.emit('chat', msg.message)
         case 'res': {
           const w = this.waiting.get(msg.id)
           if (!w) return

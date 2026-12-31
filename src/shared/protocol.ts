@@ -1,7 +1,7 @@
 // شکل همه‌ی پیام‌هایی که بین سیستم مرکزی و بقیه رد و بدل می‌شود.
 import { z } from 'zod'
 
-export const PROTOCOL_VERSION = 2
+export const PROTOCOL_VERSION = 3
 export const DEFAULT_PORT = 47810
 export const DISCOVERY_PORT = 47811
 
@@ -51,6 +51,8 @@ export const alertContentSchema = z.object({
   kind: z.enum(KINDS),
   actions: z.array(label).max(4),
   urgent: z.boolean(),
+  /** متن تا وقتی گیرنده کلیک نکند دیده نمی‌شود و در تاریخچه هم نمی‌ماند */
+  private: z.boolean().default(false),
   /** با قبول کردن یک نفر، هشدار بقیه قطع شود */
   stopOnFirst: z.boolean(),
   /** فاصله‌ی تکرار صدا؛ صفر یعنی بدون تکرار */
@@ -112,7 +114,18 @@ export const methods = {
   'device.approve': z.object({ deviceId: id, level: z.enum(LEVELS) }),
   'device.remove': z.object({ deviceId: id }),
   'device.update': z.object({ deviceId: id, name: label, title: label, level: z.enum(LEVELS) }),
-  'workspace.update': z.object({ name: label, staffToStaff: z.boolean() })
+  'workspace.update': z.object({
+    name: label,
+    staffToStaff: z.boolean(),
+    retentionDays: z.union([z.literal(1), z.literal(7), z.literal(30), z.literal(90)])
+  }),
+  'chat.send': z.object({ to: id, text: z.string().trim().min(1).max(1000) }),
+  'chat.list': z.object({ with: id, before: z.number().int().optional() }),
+  'chat.seen': z.object({ with: id }),
+  'history.list': z.object({ before: z.number().int().optional() }),
+  /** چت و تاریخچه‌ی همه را پاک می‌کند */
+  'history.clear': z.object({}),
+  'self.dnd': z.object({ on: z.boolean() })
 } as const
 export type Method = keyof typeof methods
 export type Params<M extends Method> = z.infer<(typeof methods)[M]>
@@ -132,7 +145,31 @@ export interface DeviceView {
   online: boolean
   /** آیا من اجازه دارم به این سیستم پیام بدهم */
   canSend: boolean
+  canChat: boolean
+  /** مزاحم نشو: پیام‌های غیرفوری منتظر می‌مانند */
+  dnd: boolean
 }
+export interface ChatMessage {
+  id: number
+  from: string
+  to: string
+  text: string
+  at: number
+}
+export interface ChatSummary {
+  lastId: number
+  unread: number
+}
+export interface HistoryItem {
+  id: string
+  at: number
+  fromName: string
+  text: string
+  color: AlertColor
+  mine: boolean
+  recipients: Pick<RecipientView, 'deviceId' | 'name' | 'status' | 'answer'>[]
+}
+export type RetentionDays = Params<'workspace.update'>['retentionDays']
 export interface PendingView {
   id: string
   name: string
@@ -166,6 +203,7 @@ export interface IncomingAlert {
   kind: AlertKind
   actions: string[]
   urgent: boolean
+  private: boolean
   repeatSec: number
   voice?: AlertContent['voice']
 }
@@ -175,7 +213,7 @@ export interface SoundView {
   mine: boolean
 }
 export interface Snapshot {
-  workspace: { hubId: string; name: string; staffToStaff: boolean }
+  workspace: { hubId: string; name: string; staffToStaff: boolean; retentionDays: RetentionDays }
   self: DeviceView
   devices: DeviceView[]
   pending: PendingView[]
@@ -184,6 +222,7 @@ export interface Snapshot {
   access: Record<string, Access>
   sent: SentAlert[]
   sounds: SoundView[]
+  chats: Record<string, ChatSummary>
 }
 
 export type ServerMessage =
@@ -191,6 +230,7 @@ export type ServerMessage =
   | { t: 'denied'; reason: 'removed' | 'version' | 'auth' | 'busy' }
   | { t: 'state'; state: Snapshot }
   | { t: 'incoming'; alerts: IncomingAlert[] }
+  | { t: 'chat'; message: ChatMessage }
   | { t: 'res'; id: number; ok: true; data?: unknown }
   | { t: 'res'; id: number; ok: false; error: string }
 

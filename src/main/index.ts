@@ -12,6 +12,7 @@ import { loadConfig, saveConfig, type Config } from './config'
 import { findHubs, localAddresses, startResponder } from './discovery'
 import { Hub, hashToken, type HubData, type SoundFiles } from './hub'
 import { diffNotices } from './notices'
+import { Store } from './store'
 
 // فقط برای توسعه: اجرای چند نسخه‌ی جدا (با پوشه و پورت جدا) روی یک سیستم
 const profile = !app.isPackaged && process.env.NEDA_PROFILE
@@ -29,6 +30,7 @@ const configFile = join(app.getPath('userData'), 'config.json')
 let config: Config | undefined
 let hub: Hub | undefined
 let hubError: string | undefined
+let store: Store | undefined
 let responder: Socket | undefined
 let client: HubClient | undefined
 let snapshot: Snapshot | undefined
@@ -276,7 +278,7 @@ function addNotices(list: Notice[]): void {
   if (!list.length || mainWin?.isFocused()) return
   notices = [...notices, ...list].slice(-4)
   for (const n of list) {
-    setTimeout(() => dropNotice(n.id), n.tone === 'info' ? 5000 : 12_000)
+    setTimeout(() => dropNotice(n.id), n.tone === 'info' && !n.chatWith ? 5000 : 12_000)
   }
   refreshPopup()
 }
@@ -297,6 +299,7 @@ function enableAutoStart(): void {
   if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] })
 }
 
+const dbFile = join(app.getPath('userData'), 'neda.db')
 const soundDir = join(app.getPath('userData'), 'sounds')
 const soundFiles: SoundFiles = {
   read: (id) => readFileSync(join(soundDir, id)).toString('base64'),
@@ -312,11 +315,13 @@ async function startNetwork(): Promise<void> {
   const c = config
   if (c.hub) {
     try {
+      store = new Store(dbFile)
       hub = new Hub({
         ...c.hub,
         port: c.address.port,
         host: bindHost,
         files: soundFiles,
+        store,
         save: (data) => {
           c.hub!.data = data
           persist()
@@ -372,6 +377,12 @@ async function startNetwork(): Promise<void> {
     incoming = alerts
     refreshPopup()
   })
+  client.on('chat', (m) => {
+    mainWin?.webContents.send('chat', m)
+    const from = snapshot?.devices.find((d) => d.id === m.from)
+    if (!from || snapshot?.self.dnd) return
+    addNotices([{ id: `chat:${m.id}`, who: from.name, about: 'چت', text: m.text, tone: 'info', chatWith: m.from }])
+  })
   client.start()
   refreshApp()
 }
@@ -384,6 +395,8 @@ async function stopNetwork(): Promise<void> {
   responder = undefined
   await hub?.stop()
   hub = undefined
+  store?.close()
+  store = undefined
   hubError = undefined
   snapshot = undefined
   incoming = []
@@ -495,6 +508,7 @@ function registerIpc(): void {
     await stopNetwork()
 
     rmSync(configFile, { force: true })
+    for (const end of ['', '-wal', '-shm']) rmSync(dbFile + end, { force: true })
     rmSync(soundDir, { recursive: true, force: true })
     config = undefined
     quickWin?.hide()
@@ -515,6 +529,12 @@ function registerIpc(): void {
   })
   ipcMain.on('notice:dismiss', (_, id: unknown) => dropNotice(String(id)))
   ipcMain.on('main:open', () => openMain())
+  ipcMain.on('chat:open', (_, id: unknown) => {
+    openMain()
+    mainWin?.webContents.send('open-chat', String(id))
+    notices = notices.filter((n) => n.chatWith !== id)
+    refreshPopup()
+  })
   ipcMain.on('quick:open', () => openQuick())
   ipcMain.on('quick:hide', () => quickWin?.hide())
   ipcMain.on('window:height', (e, px: unknown) => {

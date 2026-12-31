@@ -6,7 +6,8 @@ import { HubClient, type HubAddress } from '../src/main/client'
 import { findHubs, startResponder } from '../src/main/discovery'
 import { Hub, hashToken, type HubData } from '../src/main/hub'
 import { diffNotices } from '../src/main/notices'
-import type { AlertContent, IncomingAlert, Level, Snapshot } from '../src/shared/protocol'
+import { Store } from '../src/main/store'
+import type { AlertContent, ChatMessage, HistoryItem, IncomingAlert, Level, Snapshot } from '../src/shared/protocol'
 
 const makeCert = async () => {
   const p = await generate([{ name: 'commonName', value: 'Neda' }], { keyType: 'ec', curve: 'P-256' })
@@ -14,6 +15,7 @@ const makeCert = async () => {
 }
 let cert: Awaited<ReturnType<typeof makeCert>>
 let hub: Hub
+let store: Store
 let data: HubData
 const peers: Peer[] = []
 const disk = new Map<string, string>()
@@ -35,6 +37,7 @@ class Peer {
   token = randomBytes(32).toString('hex')
   state?: Snapshot
   incoming: IncomingAlert[] = []
+  chats: ChatMessage[] = []
   client!: HubClient
   constructor(public id: string) {
     peers.push(this)
@@ -46,6 +49,7 @@ class Peer {
     )
     this.client.on('state', (s) => (this.state = s))
     this.client.on('incoming', (a) => (this.incoming = a))
+    this.client.on('chat', (m) => this.chats.push(m))
     this.client.start()
     return this
   }
@@ -55,7 +59,7 @@ class Peer {
 }
 const content = (o: Partial<AlertContent> = {}): AlertContent => ({
   text: 'بیا داخل', color: 'blue', sound: 'chime', kind: 'action', actions: ['اومدم', 'صبر کن'],
-  urgent: false, stopOnFirst: false, repeatSec: 0, timeoutSec: 0, ...o
+  urgent: false, private: false, stopOnFirst: false, repeatSec: 0, timeoutSec: 0, ...o
 })
 
 let doctor: Peer
@@ -76,7 +80,8 @@ beforeEach(async () => {
     hubId: 'h1', name: 'مطب', staffToStaff: false, access: {}, buttons: {},
     devices: [{ id: 'doctor', tokenHash: hashToken(doctor.token), name: 'doctor', title: 'x', level: 'owner' }]
   }
-  hub = new Hub({ data, ...cert, port: 0, save: () => {}, files, graceMs: 80 })
+  store = new Store(':memory:')
+  hub = new Hub({ data, ...cert, port: 0, save: () => {}, files, store, graceMs: 80 })
   await hub.start()
   doctor.connect()
   await until(() => !!doctor.state, 'doctor state')
@@ -84,6 +89,7 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const p of peers.splice(0)) p.client?.stop()
   await hub.stop()
+  store.close()
 })
 
 test('سناریو ۱: صدا زدن منشی و جواب فوری', async () => {
@@ -197,7 +203,7 @@ test('ارتباط کارمندها با هم با اجازه‌ی مدیر اص
   const [a, b] = [await join('a'), await join('b')]
   const send = () => a.client.call('alert.send', { to: ['b'], content: content() })
   await expect(send()).rejects.toThrow('اجازه')
-  await doctor.client.call('workspace.update', { name: 'مطب', staffToStaff: true })
+  await doctor.client.call('workspace.update', { name: 'مطب', staffToStaff: true, retentionDays: 30 })
   await send()
   await until(() => b.incoming.length === 1)
 })
@@ -309,6 +315,74 @@ test('صدای دلخواه را فقط مدیر اضافه و فقط صاحبش
   await doctor.client.call('sound.delete', { id })
   await until(() => s.state!.sounds.length === 0)
   expect(disk.size).toBe(0)
+})
+
+test('چت: کارمند بدون اجازه‌ی شروع فقط جواب مدیر را می‌دهد', async () => {
+  const s = await join('sec')
+  const other = await join('other')
+  const say = (p: Peer, to: string, text: string) => p.client.call('chat.send', { to, text })
+  await expect(say(s, 'doctor', 'سلام')).rejects.toThrow('اجازه')
+  await say(doctor, 'sec', 'پرونده آماده‌ست؟')
+  await until(() => s.chats.length === 1)
+  await until(() => s.state!.chats.doctor?.unread === 1)
+  await say(s, 'doctor', 'بله')
+  await until(() => doctor.chats.length === 2)
+  await s.client.call('chat.seen', { with: 'doctor' })
+  await until(() => s.state!.chats.doctor.unread === 0)
+  await expect(say(s, 'other', 'سلام')).rejects.toThrow('اجازه')
+  // نفر سوم نه پیام زنده می‌گیرد و نه از فهرست چیزی می‌بیند
+  expect(other.chats).toEqual([])
+  expect(await other.client.call('chat.list', { with: 'doctor' })).toEqual([])
+  const list = (await s.client.call('chat.list', { with: 'doctor' })) as ChatMessage[]
+  expect(list.map((m) => m.text)).toEqual(['پرونده آماده‌ست؟', 'بله'])
+  await doctor.client.call('access.set', { deviceId: 'sec', access: { respond: 'none', initiate: false } })
+  await expect(say(s, 'doctor', 'باز هم')).rejects.toThrow('اجازه')
+})
+
+test('تاریخچه: هر کس فقط پیام‌های خودش، بدون متن محرمانه', async () => {
+  const [a, b, c] = [await join('a'), await join('b'), await join('c')]
+  await doctor.client.call('alert.send', { to: ['a', 'b'], content: content({ text: 'معمولی' }) })
+  await until(() => a.incoming.length === 1)
+  await a.client.call('alert.respond', { alertId: a.incoming[0].id, action: 'اومدم' })
+  await doctor.client.call('alert.send', { to: ['a'], content: content({ text: 'راز', kind: 'reply', private: true }) })
+  await until(() => a.incoming.length === 1)
+  expect(a.incoming[0].private).toBe(true)
+  await a.client.call('alert.respond', { alertId: a.incoming[0].id, text: 'جواب راز' })
+  const list = async (p: Peer) => (await p.client.call('history.list', {})) as HistoryItem[]
+  const mine = await list(doctor)
+  expect(mine).toHaveLength(2)
+  expect(JSON.stringify(mine)).not.toContain('راز')
+  const forB = await list(b)
+  expect(forB).toHaveLength(1)
+  expect(forB[0].recipients.map((r) => r.deviceId)).toEqual(['b'])
+  expect(await list(c)).toEqual([])
+  await expect(a.client.call('history.clear', {})).rejects.toThrow('مدیر اصلی')
+  await doctor.client.call('history.clear', {})
+  expect(await list(doctor)).toEqual([])
+})
+
+test('پیام‌های قدیمی‌تر از مهلت نگه‌داری پاک می‌شوند', () => {
+  const st = new Store(':memory:')
+  st.addChat('x', 'y', 'سلام')
+  st.purge(Date.now() - 86_400_000)
+  expect(st.chat('x', 'y')).toHaveLength(1)
+  st.purge(Date.now() + 1)
+  expect(st.chat('x', 'y')).toHaveLength(0)
+  st.close()
+})
+
+test('مزاحم نشو: پیام عادی منتظر می‌ماند و فوری رد می‌شود', async () => {
+  const s = await join('sec')
+  await doctor.client.call('access.set', { deviceId: 'sec', access: { respond: 'reply', initiate: true } })
+  await expect(s.client.call('self.dnd', { on: true })).rejects.toThrow('مدیر')
+  await doctor.client.call('self.dnd', { on: true })
+  await until(() => s.state!.devices.find((d) => d.id === 'doctor')!.dnd)
+  await s.client.call('alert.send', { to: ['doctor'], content: content({ text: 'عادی' }) })
+  await s.client.call('alert.send', { to: ['doctor'], content: content({ text: 'فوری', urgent: true }) })
+  await until(() => doctor.incoming.length === 1)
+  expect(doctor.incoming[0].text).toBe('فوری')
+  await doctor.client.call('self.dnd', { on: false })
+  await until(() => doctor.incoming.length === 2)
 })
 
 test('پیدا کردن خودکار سیستم مرکزی', async () => {

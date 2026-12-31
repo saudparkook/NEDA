@@ -1,13 +1,16 @@
-import { Button, Card, FormControlLabel, Stack, Switch, TextField, Typography } from '@mui/material'
+import { Button, Card, FormControlLabel, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material'
 import { useState } from 'react'
 import type { AppState } from '../../shared/bridge'
-import { isBoss, type Snapshot } from '../../shared/protocol'
+import { isBoss, type RetentionDays, type Snapshot } from '../../shared/protocol'
 import { Hotkey, Sounds } from './SettingsExtra'
 import { useCall } from './toast'
 
 export function Settings({ app, s }: { app: AppState; s: Snapshot }) {
   const call = useCall()
   const [name, setName] = useState(s.workspace.name)
+  const [clearing, setClearing] = useState(false)
+  const { hubId: _, ...workspace } = s.workspace
+  const save = (p: Partial<typeof workspace>, done?: string): void => void call('workspace.update', { ...workspace, ...p }, done)
   return (
     <Stack sx={{ gap: 2, maxWidth: 640 }}>
       {s.self.level === 'owner' && (
@@ -20,7 +23,7 @@ export function Settings({ app, s }: { app: AppState; s: Snapshot }) {
             <Button
               variant="contained"
               disabled={!name.trim() || name.trim() === s.workspace.name}
-              onClick={() => void call('workspace.update', { name, staffToStaff: s.workspace.staffToStaff }, 'ذخیره شد')}
+              onClick={() => save({ name }, 'ذخیره شد')}
             >
               ذخیره
             </Button>
@@ -29,11 +32,42 @@ export function Settings({ app, s }: { app: AppState; s: Snapshot }) {
             control={
               <Switch
                 checked={s.workspace.staffToStaff}
-                onChange={(_, staffToStaff) => void call('workspace.update', { name: s.workspace.name, staffToStaff })}
+                onChange={(_, staffToStaff) => save({ staffToStaff })}
               />
             }
             label="کارمندها بتونن به هم پیام بدن"
           />
+          <Stack direction="row" sx={{ gap: 1, mt: 2, flexWrap: 'wrap' }}>
+            <TextField
+              select
+              size="small"
+              label="نگه‌داری چت و تاریخچه"
+              value={workspace.retentionDays}
+              onChange={(e) => save({ retentionDays: Number(e.target.value) as RetentionDays }, 'ذخیره شد')}
+              sx={{ minWidth: 200 }}
+            >
+              {[1, 7, 30, 90].map((n) => (
+                <MenuItem key={n} value={n}>
+                  {n.toLocaleString('fa')} روز
+                </MenuItem>
+              ))}
+            </TextField>
+            <Button
+              color="error"
+              variant={clearing ? 'contained' : 'text'}
+              onBlur={() => setClearing(false)}
+              onClick={async () => {
+                if (!clearing) return setClearing(true)
+                await call('history.clear', {}, 'پاک شد')
+                setClearing(false)
+              }}
+            >
+              {clearing ? 'چت و تاریخچه‌ی همه برای همیشه پاک بشه' : 'پاک کردن همین حالا'}
+            </Button>
+          </Stack>
+          <Typography variant="body2" sx={{ color: 'text.secondary', mt: 1 }}>
+            چت و تاریخچه روی سیستم مرکزی می‌مونن و قدیمی‌ترها خودکار پاک می‌شن.
+          </Typography>
         </Card>
       )}
       {s.devices.some((d) => d.canSend) && <Hotkey app={app} boss={isBoss(s.self.level)} />}

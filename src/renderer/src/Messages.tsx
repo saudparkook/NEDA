@@ -36,7 +36,7 @@ export function Messages({ s }: { s: Snapshot }) {
           </Card>
         </section>
       </Stack>
-      <Sent list={s.sent} />
+      <Sent list={s.sent} s={s} />
     </Box>
   )
 }
@@ -142,16 +142,17 @@ function ButtonDialog({ s, initial, exists, onClose }: { s: Snapshot; initial: A
   )
 }
 
-function statusOf(r: RecipientView): { text: string; color: 'default' | 'success' | 'info' | 'warning' } {
+export function statusOf(r: Pick<RecipientView, 'status' | 'answer'> & { late?: boolean }, dnd = false): { text: string; color: 'default' | 'success' | 'info' | 'warning' } {
   if (r.status === 'answered') return { text: r.answer ?? 'جواب داد', color: 'success' }
   if (r.status === 'seen') return { text: 'دید', color: 'info' }
   if (r.status === 'missed') return { text: 'نرسید', color: 'warning' }
   if (r.status === 'stopped') return { text: 'متوقف شد', color: 'default' }
+  if (dnd && r.status === 'sent') return { text: 'مزاحم نشو؛ بعداً می‌بینه', color: 'default' }
   if (r.late) return { text: 'جواب نداده', color: 'warning' }
   return { text: r.status === 'delivered' ? 'روی صفحه‌ست' : 'در صف', color: 'default' }
 }
 
-function Sent({ list }: { list: SentAlert[] }) {
+function Sent({ list, s }: { list: SentAlert[]; s: Snapshot }) {
   const call = useCall()
   return (
     <section aria-live="polite">
@@ -172,7 +173,7 @@ function Sent({ list }: { list: SentAlert[] }) {
                 </Typography>
               </Stack>
               {a.recipients.map((r) => {
-                const st = statusOf(r)
+                const st = statusOf(r, s.devices.find((d) => d.id === r.deviceId)?.dnd)
                 return (
                   <Stack key={r.deviceId} direction="row" sx={{ alignItems: 'center', mt: 1, gap: 1 }}>
                     <Typography variant="body2" sx={{ flex: 1 }}>

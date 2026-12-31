@@ -9,7 +9,7 @@ import { VoiceRecorder, voiceParams, type Recording } from './Voice'
 
 const MEMORY = 'neda.composer'
 /** چیزهایی که فقط برای همان یک پیام‌اند و یادمان نمی‌ماند */
-const once = { text: '', urgent: false, voice: undefined }
+const once = { text: '', urgent: false, private: false, voice: undefined }
 
 function remembered(): { to: string[]; content: AlertContent } {
   try {

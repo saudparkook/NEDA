@@ -24,11 +24,13 @@ import {
   type Method,
   type Params,
   type RecipientStatus,
+  type RetentionDays,
   type ServerMessage,
   type Snapshot
 } from '../shared/protocol'
 import { pairingCode } from './pairing'
 import { starterButtons } from './starter'
+import type { Store } from './store'
 
 export interface HubDevice {
   id: string
@@ -46,6 +48,7 @@ export interface HubData {
   access: Record<string, Record<string, Access>>
   buttons: Record<string, AlertButton[]>
   sounds?: StoredSound[]
+  retentionDays?: RetentionDays
 }
 export interface StoredSound {
   id: string
@@ -69,6 +72,7 @@ export interface HubOptions {
   host?: string
   save: (data: HubData) => void
   files: SoundFiles
+  store: Store
   /** مهلت برگشتن سیستمی که وسط یک پیام قطع شده */
   graceMs?: number
 }
@@ -126,6 +130,8 @@ export class Hub {
   private readonly grace = new Map<string, NodeJS.Timeout>()
   private alerts: LiveAlert[] = []
   private readonly voices = new Map<string, Voice>()
+  private readonly dnd = new Set<string>()
+  private purgeTimer?: NodeJS.Timeout
 
   constructor(opts: HubOptions) {
     this.opts = opts
@@ -141,6 +147,8 @@ export class Hub {
   }
 
   async start(): Promise<void> {
+    this.purge()
+    this.purgeTimer = setInterval(() => this.purge(), 3_600_000)
     this.server = createServer({
       cert: this.opts.cert,
       key: this.opts.key,
@@ -175,6 +183,7 @@ export class Hub {
   }
 
   async stop(): Promise<void> {
+    clearInterval(this.purgeTimer)
     for (const a of this.alerts) clearTimeout(a.timer)
     for (const t of this.grace.values()) clearTimeout(t)
     this.grace.clear()
@@ -278,8 +287,11 @@ export class Hub {
   private markGone(deviceId: string): void {
     this.grace.delete(deviceId)
     for (const a of this.alerts) {
-      for (const r of a.recipients) if (r.deviceId === deviceId && isOpen(r)) setStatus(r, 'missed')
+      const r = a.recipients.find((x) => x.deviceId === deviceId)
+      if (!r || !isOpen(r)) continue
+      setStatus(r, 'missed')
       this.settle(a)
+      this.record(a)
     }
     this.broadcast()
   }
@@ -295,6 +307,17 @@ export class Hub {
     if (isBoss(from.level)) return true
     if (isBoss(to.level)) return this.accessOf(to.id, from.id).initiate
     return this.data.staffToStaff
+  }
+
+  /** کارمندی که اجازه‌ی شروع ندارد، فقط می‌تواند جواب چت مدیر را بدهد */
+  private canChat(from: HubDevice, to: HubDevice): boolean {
+    if (this.canSend(from, to)) return true
+    return (
+      !isBoss(from.level) &&
+      isBoss(to.level) &&
+      this.accessOf(to.id, from.id).respond === 'reply' &&
+      this.opts.store.hasChatFrom(to.id, from.id)
+    )
   }
 
   /** نوع پیام بعد از اعمال اجازه‌ای که فرستنده به این گیرنده داده */
@@ -355,7 +378,74 @@ export class Hub {
         return this.updateDevice(me, p)
       case 'workspace.update':
         return this.updateWorkspace(me, p)
+      case 'chat.send':
+        return this.sendChat(me, p)
+      case 'chat.list': {
+        const q: Params<'chat.list'> = p
+        return this.opts.store.chat(me.id, q.with, q.before)
+      }
+      case 'chat.seen': {
+        const q: Params<'chat.seen'> = p
+        this.opts.store.markSeen(me.id, q.with)
+        return this.pushState(me.id)
+      }
+      case 'history.list': {
+        const q: Params<'history.list'> = p
+        return this.opts.store.history(me.id, q.before)
+      }
+      case 'history.clear':
+        this.requireOwner(me)
+        this.opts.store.purge(Number.MAX_SAFE_INTEGER)
+        return this.broadcast()
+      case 'self.dnd': {
+        const q: Params<'self.dnd'> = p
+        if (q.on && !isBoss(me.level)) throw new UserError('«مزاحم نشو» فقط برای مدیرهاست.')
+        if (q.on) this.dnd.add(me.id)
+        else this.dnd.delete(me.id)
+        this.broadcast()
+        return this.pushIncoming(me.id)
+      }
     }
+  }
+
+  private sendChat(me: HubDevice, p: Params<'chat.send'>): void {
+    const to = this.device(p.to)
+    if (!this.canChat(me, to)) throw new UserError(`اجازه‌ی چت با «${to.name}» رو نداری.`)
+    const message = this.opts.store.addChat(me.id, to.id, p.text)
+    for (const id of [me.id, to.id]) {
+      const ws = this.online.get(id)
+      if (ws) send(ws, { t: 'chat', message })
+      this.pushState(id)
+    }
+  }
+
+  private retention(): RetentionDays {
+    return this.data.retentionDays ?? 30
+  }
+  private purge(): void {
+    this.opts.store.purge(Date.now() - this.retention() * 86_400_000)
+  }
+
+  private record(a: LiveAlert): void {
+    const secret = a.content.private
+    this.opts.store.saveAlert(
+      {
+        id: a.id,
+        at: a.at,
+        fromName: this.data.devices.find((d) => d.id === a.from)?.name ?? '',
+        text: secret ? 'پیام محرمانه' : a.content.text,
+        color: a.content.color,
+        mine: false,
+        recipients: a.recipients.map(({ deviceId, name, status, answer }) => ({
+          deviceId,
+          name,
+          status,
+          answer: secret ? undefined : answer
+        }))
+      },
+      a.from,
+      a.recipients.map((r) => r.deviceId)
+    )
   }
 
   private sendAlert(me: HubDevice, p: Params<'alert.send'>): { alertId: string } {
@@ -397,6 +487,7 @@ export class Hub {
     if (voice) voice.alertId = alert.id
     this.alerts.unshift(alert)
     this.settle(alert)
+    this.record(alert)
     this.trim()
     for (const r of alert.recipients) if (isOpen(r)) this.pushIncoming(r.deviceId)
     this.pushState(me.id)
@@ -471,6 +562,7 @@ export class Hub {
 
   private finish(a: LiveAlert, deviceId: string): void {
     this.settle(a)
+    this.record(a)
     this.pushIncoming(deviceId)
     this.pushState(a.from)
   }
@@ -577,6 +669,7 @@ export class Hub {
     delete this.data.access[d.id]
     for (const m of Object.values(this.data.access)) delete m[d.id]
     this.persist()
+    this.dnd.delete(d.id)
     const ws = this.online.get(d.id)
     this.online.delete(d.id)
     if (ws) this.deny(ws, 'removed')
@@ -591,6 +684,7 @@ export class Hub {
     d.title = p.title
     d.level = p.level
     this.seedButtons(d)
+    if (!isBoss(d.level)) this.dnd.delete(d.id)
     this.persist()
     this.broadcast()
     this.pushIncoming(d.id)
@@ -600,6 +694,8 @@ export class Hub {
     this.requireOwner(me)
     this.data.name = p.name
     this.data.staffToStaff = p.staffToStaff
+    this.data.retentionDays = p.retentionDays
+    this.purge()
     this.persist()
     this.broadcast()
   }
@@ -634,13 +730,15 @@ export class Hub {
       title: d.title,
       level: d.level,
       online: this.online.has(d.id),
-      canSend: this.canSend(me, d)
+      canSend: this.canSend(me, d),
+      canChat: d.id !== me.id && this.canChat(me, d),
+      dnd: this.dnd.has(d.id)
     }
   }
 
   private snapshot(me: HubDevice): Snapshot {
     return {
-      workspace: { hubId: this.data.hubId, name: this.data.name, staffToStaff: this.data.staffToStaff },
+      workspace: { hubId: this.data.hubId, name: this.data.name, staffToStaff: this.data.staffToStaff, retentionDays: this.retention() },
       self: this.view(me, me),
       devices: this.data.devices.filter((d) => d.id !== me.id).map((d) => this.view(d, me)),
       pending:
@@ -658,7 +756,8 @@ export class Hub {
         .filter((a) => a.from === me.id)
         .slice(0, 30)
         .map(({ id, at, content, recipients }) => ({ id, at, content, recipients })),
-      sounds: (this.data.sounds ?? []).map((x) => ({ id: x.id, name: x.name, mine: x.by === me.id }))
+      sounds: (this.data.sounds ?? []).map((x) => ({ id: x.id, name: x.name, mine: x.by === me.id })),
+      chats: this.opts.store.chatSummary(me.id)
     }
   }
 
@@ -678,6 +777,7 @@ export class Hub {
     const open: IncomingAlert[] = []
     for (const a of this.alerts) {
       if (!a.recipients.some((r) => r.deviceId === deviceId && isOpen(r))) continue
+      if (this.dnd.has(deviceId) && !a.content.urgent) continue
       const from = this.data.devices.find((d) => d.id === a.from)
       const kind = this.effectiveKind(a, deviceId)
       const { text, color, sound, urgent, repeatSec, voice } = a.content
@@ -692,6 +792,7 @@ export class Hub {
         kind,
         actions: this.actionsFor(a, kind),
         urgent,
+        private: a.content.private,
         repeatSec,
         voice
       })

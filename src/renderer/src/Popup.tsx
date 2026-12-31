@@ -66,6 +66,7 @@ function AlertCard({ alert: a, more, onTyping }: { alert: IncomingAlert; more: n
   // کلیکی که برای پیام قبلی بود روی پیام تازه ننشیند
   const [ready, setReady] = useState(false)
   const talking = useRef(false)
+  const [open, setOpen] = useState(!a.private)
   const c = colorInfo[a.color]
 
   useEffect(() => {
@@ -108,11 +109,18 @@ function AlertCard({ alert: a, more, onTyping }: { alert: IncomingAlert; more: n
         <Typography
           sx={{ fontSize: a.text.length > 90 ? 18 : 25, fontWeight: 700, lineHeight: 1.6, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 320, overflowY: 'auto' }}
         >
-          {a.text}
+          {open ? a.text : 'پیام محرمانه'}
         </Typography>
       </Box>
-      <Stack sx={{ p: 2, gap: 1.5 }}>
-        {a.voice && <VoicePlayer voice={a.voice} onTalking={(on) => (talking.current = on)} />}
+      {!open && (
+        <Box sx={{ p: 2 }}>
+          <Button fullWidth size="large" variant="contained" disabled={off} onClick={() => setOpen(true)} sx={{ bgcolor: c.main, '&:hover': { bgcolor: c.main, filter: 'brightness(.9)' } }}>
+            نمایش پیام
+          </Button>
+        </Box>
+      )}
+      <Stack sx={{ p: 2, gap: 1.5, ...(!open && { display: 'none' }) }}>
+        {open && a.voice && <VoicePlayer voice={a.voice} onTalking={(on) => (talking.current = on)} />}
         {a.actions.length > 0 && (
           <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
             {a.actions.map((x, i) => (
@@ -171,13 +179,16 @@ function NoticeRow({ n }: { n: Notice }) {
     >
       <Box sx={{ width: 12, height: 12, borderRadius: '50%', bgcolor: toneColor[n.tone], flexShrink: 0 }} />
       <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography sx={{ fontWeight: 700, overflowWrap: 'anywhere' }}>
+        <Typography
+          sx={{ fontWeight: 700, overflowWrap: 'anywhere', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}
+        >
           {n.who}: {n.text}
         </Typography>
         <Typography variant="body2" noWrap sx={{ color: 'text.secondary' }}>
           {n.about}
         </Typography>
       </Box>
+      {n.chatWith && <Button onClick={() => window.neda.openChat(n.chatWith!)}>باز کردن</Button>}
       <IconButton aria-label="بستن" onClick={() => window.neda.dismissNotice(n.id)}>
         <CloseIcon fontSize="small" />
       </IconButton>

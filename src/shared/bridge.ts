@@ -1,5 +1,5 @@
 // قرارداد بین پنجره‌ها و بخش اصلی برنامه.
-import type { FoundHub, IncomingAlert, Method, Params, Snapshot } from './protocol'
+import type { ChatMessage, FoundHub, IncomingAlert, Method, Params, Snapshot } from './protocol'
 
 export type ConnState =
   | { state: 'connecting' }
@@ -28,6 +28,8 @@ export interface Notice {
   about: string
   text: string
   tone: 'ok' | 'info' | 'warn'
+  /** اگر خبر یک چت است، با کلیک همان گفتگو باز می‌شود */
+  chatWith?: string
 }
 export interface PopupState {
   incoming: IncomingAlert[]
@@ -49,6 +51,9 @@ export interface NedaBridge {
   popupHeight(px: number): void
   dismissNotice(id: string): void
   openMain(): void
+  openChat(deviceId: string): void
+  onOpenChat(cb: (deviceId: string) => void): () => void
+  onChat(cb: (m: ChatMessage) => void): () => void
   openQuick(): void
   hideQuick(): void
   windowHeight(px: number): void

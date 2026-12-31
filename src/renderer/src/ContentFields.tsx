@@ -18,6 +18,7 @@ export const emptyContent: AlertContent = {
   kind: 'action',
   actions: DEFAULT_ACTIONS,
   urgent: false,
+  private: false,
   stopOnFirst: false,
   repeatSec: 15,
   timeoutSec: 60
@@ -31,7 +32,7 @@ export function Recipients({ devices, value, onChange }: { devices: DeviceView[]
       {devices.map((d) => {
         const on = value.includes(d.id)
         return (
-          <Chip key={d.id} label={d.online ? d.name : `${d.name} (آفلاین)`} onClick={() => toggle(d.id)} color={on ? 'primary' : 'default'} aria-pressed={on} />
+          <Chip key={d.id} label={!d.online ? `${d.name} (آفلاین)` : d.dnd ? `${d.name} (مزاحم نشو)` : d.name} onClick={() => toggle(d.id)} color={on ? 'primary' : 'default'} aria-pressed={on} />
         )
       })}
     </Stack>
@@ -126,6 +127,10 @@ export function MoreFields({ value: v, sounds, onChange }: Props) {
           ))}
         </TextField>
       </Stack>
+      <FormControlLabel
+        control={<Switch checked={!!v.private} onChange={(_, on) => onChange({ private: on })} />}
+        label="محرمانه: متن و صدا فقط با کلیک گیرنده باز بشه"
+      />
       {v.kind !== 'read' && (
         <FormControlLabel
           control={<Switch checked={v.stopOnFirst} onChange={(_, on) => onChange({ stopOnFirst: on })} />}

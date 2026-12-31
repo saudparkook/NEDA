@@ -1,12 +1,15 @@
-import { Alert, AppBar, Box, Button, Chip, CircularProgress, Container, Stack, Tab, Tabs, Toolbar, Typography } from '@mui/material'
-import { useState } from 'react'
+import { Alert, AppBar, Box, Button, Chip, CircularProgress, Container, FormControlLabel, Stack, Switch, Tab, Tabs, Toolbar, Typography } from '@mui/material'
+import { useEffect, useState } from 'react'
 import type { AppState } from '../../shared/bridge'
 import { isBoss, type Snapshot } from '../../shared/protocol'
+import { Chat } from './Chat'
 import { Devices } from './Devices'
+import { History } from './History'
 import { Messages } from './Messages'
 import { Settings } from './Settings'
 import { Setup } from './Setup'
 import { useApp } from './hooks'
+import { useCall } from './toast'
 
 export function App() {
   const app = useApp()
@@ -65,8 +68,22 @@ function Waiting({ app }: { app: AppState }) {
   )
 }
 
+type TabName = 'messages' | 'chat' | 'history' | 'devices' | 'settings'
+
 function Home({ app, s }: { app: AppState; s: Snapshot }) {
-  const [tab, setTab] = useState(0)
+  const [tab, setTab] = useState<TabName>('messages')
+  const [peer, setPeer] = useState<string>()
+  const call = useCall()
+  useEffect(
+    () =>
+      window.neda.onOpenChat((id) => {
+        setPeer(id)
+        setTab('chat')
+      }),
+    []
+  )
+  const unread = Object.values(s.chats).reduce((n, c) => n + c.unread, 0)
+  const count = (text: string, n: number): string => (n ? `${text} (${n.toLocaleString('fa')})` : text)
   const boss = isBoss(s.self.level)
   return (
     <Box sx={{ minHeight: '100vh' }}>
@@ -75,23 +92,34 @@ function Home({ app, s }: { app: AppState; s: Snapshot }) {
           <Typography variant="h6" noWrap sx={{ color: 'primary.main' }}>
             {s.workspace.name}
           </Typography>
-          <Tabs value={tab} onChange={(_, v: number) => setTab(v)} sx={{ flex: 1 }}>
-            <Tab label="پیام‌ها" />
-            <Tab label={s.pending.length ? `سیستم‌ها (${s.pending.length.toLocaleString('fa')})` : 'سیستم‌ها'} />
-            <Tab label="تنظیمات" />
+          <Tabs value={tab} onChange={(_, v: TabName) => setTab(v)} variant="scrollable" sx={{ flex: 1 }}>
+            <Tab value="messages" label="پیام‌ها" />
+            <Tab value="chat" label={count('چت', unread)} />
+            <Tab value="history" label="تاریخچه" />
+            <Tab value="devices" label={count('سیستم‌ها', s.pending.length)} />
+            <Tab value="settings" label="تنظیمات" />
           </Tabs>
+          {boss && (
+            <FormControlLabel
+              control={<Switch checked={s.self.dnd} onChange={(_, on) => void call('self.dnd', { on })} />}
+              label="مزاحم نشو"
+              sx={{ whiteSpace: 'nowrap' }}
+            />
+          )}
           <Chip label={`${s.self.name}، ${s.self.title}`} sx={{ display: { xs: 'none', md: 'flex' } }} />
         </Toolbar>
       </AppBar>
-      {s.pending.length > 0 && tab !== 1 && (
-        <Alert severity="info" action={<Button onClick={() => setTab(1)}>بررسی</Button>} sx={{ borderRadius: 0 }}>
+      {s.pending.length > 0 && tab !== 'devices' && (
+        <Alert severity="info" action={<Button onClick={() => setTab('devices')}>بررسی</Button>} sx={{ borderRadius: 0 }}>
           یه سیستم جدید منتظر تأیید توئه.
         </Alert>
       )}
       <Container maxWidth="lg" sx={{ py: 3 }}>
-        {tab === 0 && <Messages s={s} />}
-        {tab === 1 && <Devices s={s} boss={boss} />}
-        {tab === 2 && <Settings app={app} s={s} />}
+        {tab === 'messages' && <Messages s={s} />}
+        {tab === 'chat' && <Chat s={s} peer={peer} onPeer={setPeer} />}
+        {tab === 'history' && <History />}
+        {tab === 'devices' && <Devices s={s} boss={boss} />}
+        {tab === 'settings' && <Settings app={app} s={s} />}
       </Container>
     </Box>
   )
