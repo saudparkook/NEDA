@@ -2,12 +2,13 @@ import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage,
 import type { Socket } from 'node:dgram'
 import { randomBytes, randomUUID, X509Certificate } from 'node:crypto'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import { generate } from 'selfsigned'
 import { z } from 'zod'
 import type { AppState, Notice, PopupState, Result, UpdateState } from '../shared/bridge'
-import { DEFAULT_PORT, isBoss, methods, type IncomingAlert, type Method, type Snapshot } from '../shared/protocol'
+import { DEFAULT_PORT, DISCOVERY_PORT, isBoss, methods, type IncomingAlert, type Method, type Snapshot } from '../shared/protocol'
 import { HubClient } from './client'
 import { loadConfig, saveConfig, type Config } from './config'
 import { findHubs, localAddresses, startResponder } from './discovery'
@@ -275,6 +276,7 @@ function appState(): AppState {
     conn: client?.status ?? { state: 'connecting' },
     snapshot,
     addresses: localAddresses(),
+    port: config?.address.port ?? DEFAULT_PORT,
     userName: userInfo().username.slice(0, 40),
     autoStart: app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin,
     hotkey: config?.hotkey ?? DEFAULT_HOTKEY,
@@ -443,6 +445,35 @@ async function stopNetwork(): Promise<void> {
   refreshPopup()
 }
 
+function portFree(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = createServer()
+    probe.once('error', () => resolve(false))
+    probe.listen({ port, host: bindHost }, () => probe.close(() => resolve(true)))
+  })
+}
+
+/** کلاینت‌ها پورت جدید را با جستجوی خودکار پیدا می‌کنند */
+async function changePort(port: number): Promise<Result> {
+  if (!config?.hub) return fail('پورت فقط روی سیستم مرکزی عوض می‌شه.')
+  const old = config.address.port
+  if (port === old && !hubError) return { ok: true, data: null }
+  // قبل از قطع کردن بقیه مطمئن می‌شویم پورت جدید آزاد است
+  if (!(await portFree(port))) return fail(`پورت ${port} رو برنامه‌ی دیگه‌ای گرفته یا ویندوز اجازه‌اش رو نمی‌ده. یکی دیگه انتخاب کن.`)
+  await stopNetwork()
+  config.address.port = port
+  await startNetwork()
+  if (hubError) {
+    const error = hubError
+    await stopNetwork()
+    config.address.port = old
+    await startNetwork()
+    return fail(error)
+  }
+  persist()
+  return { ok: true, data: null }
+}
+
 async function installUpdate(): Promise<void> {
   if (!update || !config || !client?.target.fingerprint) return
   if (update.state === 'downloading' || update.state === 'installing') return
@@ -486,6 +517,8 @@ const joinSchema = personSchema.extend({
   host: z.string().trim().regex(/^[\w.:-]{1,253}$/),
   port: z.number().int().min(1).max(65535)
 })
+// UDP و TCP با هم تداخل ندارند، ولی جدا بودنشان عیب‌یابی را ساده می‌کند
+const portSchema = z.number().int().min(1024).max(65535).refine((n) => n !== DISCOVERY_PORT)
 const prefsSchema = z.object({
   hotkey: z
     .string()
@@ -559,6 +592,18 @@ function registerIpc(): void {
     enableAutoStart()
     await startNetwork()
     return { ok: true, data: null }
+  })
+  let changingPort = false
+  ipcMain.handle('hub:port', async (_, raw: unknown): Promise<Result> => {
+    const p = portSchema.safeParse(raw)
+    if (!p.success) return fail(`یه عدد بین ۱۰۲۴ تا ۶۵۵۳۵ وارد کن، به‌جز ${DISCOVERY_PORT}.`)
+    if (changingPort) return fail('یه تغییر دیگه در حال انجامه.')
+    changingPort = true
+    try {
+      return await changePort(p.data)
+    } finally {
+      changingPort = false
+    }
   })
   ipcMain.handle('leave', async (): Promise<Result<boolean>> => {
     if (!config) return { ok: true, data: true }

@@ -1,8 +1,8 @@
 import { Button, Card, FormControlLabel, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material'
 import { useState } from 'react'
 import type { AppState } from '../../shared/bridge'
-import { isBoss, type RetentionDays, type Snapshot } from '../../shared/protocol'
-import { Hotkey, Sounds } from './SettingsExtra'
+import { DEFAULT_PORT, isBoss, type RetentionDays, type Snapshot } from '../../shared/protocol'
+import { Hotkey, PortField, Sounds } from './SettingsExtra'
 import { useCall } from './toast'
 
 export function Settings({ app, s }: { app: AppState; s: Snapshot }) {
@@ -81,9 +81,13 @@ export function Settings({ app, s }: { app: AppState; s: Snapshot }) {
           label="با روشن شدن ویندوز، ندا هم اجرا بشه"
         />
         {app.isHub && (
-          <Typography sx={{ mt: 1 }}>
-            این سیستم مرکزیه و باید روشن بمونه. آدرسش: <b dir="ltr">{app.addresses.join('  ,  ') || 'به شبکه وصل نیست'}</b>
-          </Typography>
+          <>
+            <Typography sx={{ mt: 1, mb: 2 }}>
+              این سیستم مرکزیه و باید روشن بمونه. آدرسش:{' '}
+              <b dir="ltr">{app.addresses.map((a) => (app.port === DEFAULT_PORT ? a : `${a}:${app.port}`)).join('  ,  ') || 'به شبکه وصل نیست'}</b>
+            </Typography>
+            <PortField app={app} />
+          </>
         )}
         <Typography variant="body2" sx={{ color: 'text.secondary', mt: 1 }}>
           نسخه‌ی <span dir="ltr">{app.version}</span>

@@ -3,7 +3,7 @@ import PlayIcon from '@mui/icons-material/PlayArrow'
 import { Alert, Button, Card, FormControlLabel, IconButton, Stack, Switch, TextField, Typography } from '@mui/material'
 import { useRef, useState, type KeyboardEvent } from 'react'
 import type { AppState } from '../../shared/bridge'
-import { AUDIO_TYPES, MAX_AUDIO_BYTES, type AudioType, type Snapshot } from '../../shared/protocol'
+import { AUDIO_TYPES, DEFAULT_PORT, MAX_AUDIO_BYTES, type AudioType, type Snapshot } from '../../shared/protocol'
 import { play } from './sound'
 import { useCall, useToast } from './toast'
 import { toBase64 } from './Voice'
@@ -62,6 +62,37 @@ export function Hotkey({ app, boss }: { app: AppState; boss: boolean }) {
         />
       )}
     </Card>
+  )
+}
+
+/** پورت سیستم مرکزی؛ هم در تنظیمات و هم وقتی پورت قبلی گرفته شده */
+export function PortField({ app }: { app: AppState }) {
+  const toast = useToast()
+  const [text, setText] = useState(String(app.port))
+  const [busy, setBusy] = useState(false)
+  // عدد فارسی و عربی هم پذیرفته می‌شود
+  const port = Number(text.replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0)).replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)))
+  const save = async (): Promise<void> => {
+    setBusy(true)
+    const r = await window.neda.setPort(port)
+    toast(r.ok ? 'پورت عوض شد. بقیه تا چند ثانیه‌ی دیگه خودشون وصل می‌شن.' : r.error, r.ok ? 'success' : 'error')
+    setBusy(false)
+  }
+  return (
+    <Stack direction="row" sx={{ gap: 1, alignItems: 'flex-start', textAlign: 'start' }}>
+      <TextField
+        size="small"
+        label="پورت ارتباط"
+        helperText={`پیش‌فرض ${DEFAULT_PORT}. فقط اگه برنامه‌ی دیگه‌ای گرفته باشدش عوضش کن.`}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        slotProps={{ htmlInput: { dir: 'ltr', inputMode: 'numeric', maxLength: 5 } }}
+        sx={{ width: 280 }}
+      />
+      <Button variant="outlined" loading={busy} disabled={!port || (port === app.port && !app.hubError)} onClick={() => void save()}>
+        تغییر پورت
+      </Button>
+    </Stack>
   )
 }
 

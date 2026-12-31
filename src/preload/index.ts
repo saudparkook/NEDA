@@ -18,6 +18,7 @@ const bridge: NedaBridge = {
   joinHub: (p) => ipcRenderer.invoke('hub:join', p),
   leave: () => ipcRenderer.invoke('leave'),
   askAgain: () => ipcRenderer.send('ask-again'),
+  setPort: (port) => ipcRenderer.invoke('hub:port', port),
   hideRequest: (id) => ipcRenderer.send('request:hide', id),
   setAutoStart: (on) => ipcRenderer.invoke('autostart', on),
   popupHeight: (px) => ipcRenderer.send('popup:height', px),

@@ -3,6 +3,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Page, sleep, until } from './page.mjs'
@@ -32,7 +33,7 @@ setTimeout(() => {
   console.error('FAIL: took too long')
   for (const p of procs) p.kill()
   process.exit(1)
-}, 110_000)
+}, 125_000)
 const step = (s) => console.log('ok', s)
 
 try {
@@ -188,6 +189,21 @@ try {
   if (await dr.js(`document.body.innerText.includes('حساسه')`)) throw new Error('private text in history')
   await dr.shot(shots, '19-history')
   step('phase 3: private message, history')
+
+  // پورت: اول یکی که گرفته شده، بعد یکی آزاد؛ منشی باید خودش پیدایش کند
+  const taken = createServer().listen(47993, '127.0.0.1')
+  await dr.click('تنظیمات')
+  await dr.type('پورت ارتباط', '47993')
+  await dr.click('تغییر پورت')
+  await dr.see('برنامه‌ی دیگه‌ای گرفته')
+  if (!(await sec.js(`window.neda.getApp().then((a) => a.conn.state === 'online')`))) throw new Error('failed change dropped clients')
+  taken.close()
+  await dr.type('پورت ارتباط', '۴۷۹۹۲')
+  await dr.shot(shots, '21-port')
+  await dr.click('تغییر پورت')
+  await dr.see('پورت عوض شد')
+  await until(() => dr.js(`window.neda.getApp().then((a) => a.port === 47992 && a.snapshot?.devices.some((d) => d.online))`), 'client follows the new port', 20000)
+  step('port change: taken port refused, clients follow the new one')
 
   procs[1].kill()
   await dr.click('سیستم‌ها')

@@ -9,6 +9,7 @@ import { Messages } from './Messages'
 import { Settings } from './Settings'
 import { Setup } from './Setup'
 import { useApp } from './hooks'
+import { PortField } from './SettingsExtra'
 import { useCall } from './toast'
 
 export function App() {
@@ -51,9 +52,12 @@ function Waiting({ app }: { app: AppState }) {
     <Container maxWidth="xs" sx={{ minHeight: '100vh', display: 'grid', placeContent: 'center', textAlign: 'center' }}>
       <Stack sx={{ gap: 2.5, alignItems: 'center' }}>
         {app.hubError ? (
-          <Alert severity="error" sx={{ textAlign: 'start' }}>
-            {app.hubError} مشکل رو برطرف کن و ندا رو ببند و دوباره باز کن.
-          </Alert>
+          <>
+            <Alert severity="error" sx={{ textAlign: 'start' }}>
+              {app.hubError} پورت رو عوض کن، یا اون برنامه رو ببند و ندا رو دوباره باز کن.
+            </Alert>
+            <PortField app={app} />
+          </>
         ) : conn.state === 'pending' ? (
           <>
             <Typography variant="h5">منتظر اجازه‌ی مدیر</Typography>

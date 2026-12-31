@@ -22,6 +22,8 @@ export interface AppState {
   conn: ConnState
   snapshot?: Snapshot
   addresses: string[]
+  /** پورت ارتباط سیستم مرکزی */
+  port: number
   /** نام کاربر ویندوز، برای پر شدن خودکار فرم */
   userName: string
   autoStart: boolean
@@ -61,6 +63,8 @@ export interface NedaBridge {
   /** بعد از رد یا حذف شدن، با همان نام دوباره درخواست می‌دهد */
   askAgain(): void
   hideRequest(id: string): void
+  /** فقط روی سیستم مرکزی */
+  setPort(port: number): Promise<Result>
   setAutoStart(on: boolean): Promise<void>
   popupHeight(px: number): void
   dismissNotice(id: string): void

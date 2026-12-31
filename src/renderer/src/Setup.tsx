@@ -78,10 +78,12 @@ function Form({ mode, userName, onBack }: { mode: 'hub' | 'join'; userName: stri
 
   const submit = async (): Promise<void> => {
     setBusy(true)
+    // آدرس دستی می‌تواند پورت هم داشته باشد: 192.168.1.10:5000
+    const typed = /^([^:]+):(\d{1,5})$/.exec(host.trim())
     const r: Result =
       mode === 'hub'
         ? await window.neda.setupHub({ workspace, name, title })
-        : await window.neda.joinHub({ host, port, name, title })
+        : await window.neda.joinHub({ host: typed?.[1] ?? host, port: typed ? Number(typed[2]) : port, name, title })
     if (!r.ok) {
       setError(r.error)
       setBusy(false)
@@ -141,7 +143,7 @@ function Form({ mode, userName, onBack }: { mode: 'hub' | 'join'; userName: stri
               setHost(e.target.value)
               setPort(DEFAULT_PORT)
             }}
-            helperText="آدرس توی «تنظیمات» سیستم مرکزی نوشته شده."
+            helperText="آدرس توی «تنظیمات» سیستم مرکزی نوشته شده. اگه پورت هم داره، همون‌طور کامل بنویس."
             slotProps={{ htmlInput: { dir: 'ltr' } }}
           />}
         </>
