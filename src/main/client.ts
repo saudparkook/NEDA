@@ -144,7 +144,9 @@ export class HubClient extends EventEmitter<Events> {
             code: pairingCode(fingerprint, this.me.deviceId, this.me.token)
           })
         case 'denied':
-          fatal = msg.reason !== 'busy'
+          // با اختلاف نسخه آرام تلاش می‌کنیم؛ شاید سیستم مرکزی به‌زودی آپدیت شود
+          mismatch = msg.reason === 'version'
+          fatal = msg.reason !== 'busy' && !mismatch
           // سیستمی که هنوز تأیید نشده اثر انگشت ثابتی ندارد و آپدیت هم نمی‌گیرد
           if (this.address.fingerprint) this.emit('hub', msg.hub)
           return this.setStatus({ state: 'denied', reason: msg.reason })
